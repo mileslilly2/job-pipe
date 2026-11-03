@@ -2,6 +2,7 @@
 jobpipe.db
 *.db-journal
 data/.discovery.lock
+data/.inbox.lock
 .pytest_cache/
 diagnostics/
 __pycache__/

@@ -119,7 +119,7 @@ def test_stdio_discovery_to_five_prepared_applications(discovery_workspace):
     async def run():
         async with stdio(root, "--enable-ingest", "--enable-source-trials", "--enable-local-writes") as client:
             tools = await client.list_tools()
-            assert len(tools.tools) == 20
+            assert len(tools.tools) == 27
             annotations = {t.name: t.annotations for t in tools.tools}
             assert annotations["trial_source"].open_world_hint
             assert not annotations["ingest_sources"].idempotent_hint

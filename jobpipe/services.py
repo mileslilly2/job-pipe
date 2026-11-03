@@ -262,6 +262,8 @@ def get_source_yield(source_id: str | None = None, limit: int = 20, offset: int 
             "measured_at": latest["completed_at"] if stat and latest else None,
             "fetch_status": stat["fetch_status"] if stat else "unmeasured", "error": stat["error"] if stat else None,
             **{key: stat[key] if measured else None for key in ("fetched", "passed", "rejected")},
+            "inserted": stat["inserted"] if measured else None, "updated": stat["updated"] if measured else None,
+            "indexed": stat.get("indexed") if measured else None,
             "yield_rate": rate(stat["passed"], stat["fetched"]) if measured else None},
             "current_corpus": {key: counts.get(key, 0) for key in ("total", "active", "saved", "packaged", "applied")}})
     return {**page(items, limit, offset), "latest_completed_run": {k: latest[k] for k in ("id", "started_at", "completed_at", "profile", "goal", "status")} if latest else None, "inferred_jobs": report.inferred_jobs,

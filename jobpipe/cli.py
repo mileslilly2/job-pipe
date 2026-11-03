@@ -57,6 +57,9 @@ from .utils import data_dir, ensure_dir, load_json, load_yaml, output_dir, packa
 app = typer.Typer(help="Application cockpit for repetitive job applications.")
 from .applicant_cli import app as applicant_app
 app.add_typer(applicant_app, name="applicant")
+from .discovery_cli import discovery_app, inbox_app
+app.add_typer(discovery_app, name="discovery")
+app.add_typer(inbox_app, name="inbox")
 
 @app.command("classification-audit")
 def classification_audit(sample: Path = typer.Option(Path("diagnostics/false_negative_review.md"), "--sample"), gold: Path = typer.Option(Path("tests/fixtures/classification_gold.yaml"), "--gold"), output: Path = typer.Option(Path("diagnostics/classification_audit.json"), "--output")) -> None:
@@ -590,7 +593,8 @@ def ingest(diagnostics: bool = typer.Option(False, "--diagnostics", help="Print 
     for source_report in report.source_reports:
         if source_report.status == "failed":
             console.print(f"[red]Failed to ingest {source_report.label}[/red] {source_report.error}")
-    console.print(f"Fetched {report.fetched_count} job(s). Filtered out {report.rejected_count} job(s). Inserted {inserted} new job(s). Updated {updated} existing job(s).")
+    indexed = sum(item.get("indexed") or 0 for item in source_stats.values())
+    console.print(f"Fetched {report.fetched_count} job(s). Filtered out {report.rejected_count} job(s). Inserted {inserted} new job(s). Updated {updated} existing job(s). Indexed {indexed} observation(s).")
     if diagnostics or false_negative_audit:
         _print_discovery_diagnostics(report, active_counts=_active_source_counts())
     if false_negative_audit:

@@ -107,7 +107,7 @@ def test_real_two_session_applicant_acceptance(canonical_applicant, monkeypatch)
     async def session_a():
         async with stdio(root, flags) as client:
             tools = (await client.list_tools()).tools
-            assert len(tools) == 20 and APPLICANT_TOOLS <= {t.name for t in tools}
+            assert len(tools) == 27 and APPLICANT_TOOLS <= {t.name for t in tools}
             for tool in tools:
                 jsonschema.Draft202012Validator.check_schema(tool.input_schema)
                 jsonschema.Draft202012Validator.check_schema(tool.output_schema)

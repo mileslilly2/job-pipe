@@ -227,6 +227,7 @@ class CurrentOperation(BaseModel):
 class DiscoverySourceResult(BaseModel):
     source_id: str
     fetch_status: str
+    indexed: int | None = None
     error: str | None
     fetched: int | None
     passed: int | None
@@ -261,6 +262,7 @@ class DiscoveryStatus(BaseModel):
     fetched: int | None
     passed: int | None
     inserted: int | None
+    indexed: int | None = None
     updated: int | None
     yield_rate: float | None
     measurement_scope: str
@@ -387,6 +389,9 @@ class IngestMeasurement(BaseModel):
     fetched: int | None
     passed: int | None
     rejected: int | None
+    inserted: int | None = None
+    updated: int | None = None
+    indexed: int | None = None
     yield_rate: float | None
 
 

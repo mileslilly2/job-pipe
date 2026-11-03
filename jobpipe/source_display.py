@@ -16,16 +16,16 @@ def print_run(console: Console, report: SourceMetrics, run: dict[str, Any], sour
     console.print(f"Ingest run {run['id']} | {run['started_at']} → {run['completed_at']} | Profile: {run['profile']} | Goal: {run['goal'] or 'none'}")
     stats = run_stats(report, run["id"])
     table = Table(title="Run metrics (latest completed ingest)" if latest else "Run metrics", padding=(0, 0))
-    for column in ("Source", "Fetched", "Passed", "Rejected", "Yield", "Inserted", "Updated"):
+    for column in ("Source", "Fetched", "Passed", "Rejected", "Yield", "Inserted", "Updated", "Indexed"):
         table.add_column(column, no_wrap=True)
     labels = sorted(set(stats) | {source_identity_label(source) for source in sources} | (set(report.corpus) if latest else set()))
     for label in labels:
         stat = stats.get(label)
         if not stat or stat["fetch_status"] != "success":
-            table.add_row(label, "--", "--", "--", "N/A", "--", "--")
+            table.add_row(label, "--", "--", "--", "N/A", "--", "--", "--")
             console.print(f"{label}: {stat['fetch_status'] if stat else 'not measured'}", markup=False)
         else:
-            table.add_row(label, *(str(stat[key]) for key in ("fetched", "passed", "rejected")), format_rate(rate(stat["passed"], stat["fetched"])), str(stat["inserted"]), str(stat["updated"]))
+            table.add_row(label, *(str(stat[key]) for key in ("fetched", "passed", "rejected")), format_rate(rate(stat["passed"], stat["fetched"])), str(stat["inserted"]), str(stat["updated"]), str(stat["indexed"]) if stat.get("indexed") is not None else "--")
         if stat and stat["error"]:
             console.print(f"{label}: {stat['error']}", markup=False)
     console.print(table)

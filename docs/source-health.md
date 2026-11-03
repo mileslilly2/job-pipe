@@ -412,3 +412,11 @@ evidence is under `diagnostics/v0.3.0-acceptance/`. Applicant residence and work
 history remain unverified, and résumé identity/education fields still contain
 placeholders. Those are blockers to real application readiness, not zero years
 of experience or inferred absence of qualifications.
+
+## Discovery index counts
+
+Ingest now reports indexed observations separately from fetched, passed,
+rejected, inserted and updated canonical jobs. Yield remains passed/fetched;
+indexing rejected postings does not change the source-yield denominator or
+promote them into the application pipeline. Historical source runs without an
+index measurement report it as unavailable. See [Discovery index](DISCOVERY_INDEX.md).

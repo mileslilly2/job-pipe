@@ -7,6 +7,7 @@ from __future__ import annotations
 from contextlib import closing
 from datetime import datetime, timezone, timedelta
 import fcntl
+import hashlib
 import json
 import os
 import re
@@ -123,6 +124,9 @@ def execute_ingest(sources: list[JobSource], profile: SearchProfile, run_id: int
             with closing(db.connect(mode="rw")) as conn, conn:
                 conn.execute("BEGIN IMMEDIATE")
                 if report.status == "success":
+                    from .discovery_index import add_observation, canonical_facts
+                    profile_digest = hashlib.sha256(json.dumps(profile.model_dump(mode="json"), sort_keys=True).encode()).hexdigest()
+                    filter_context = {"filter_profile": profile.name, "filter_profile_digest": profile_digest}
                     for job in report.accepted_jobs:
                         payload = job.model_dump() | {"source_id": report.label}
                         existing = conn.execute("SELECT id FROM jobs WHERE provider=? AND external_id=?",
@@ -136,9 +140,19 @@ def execute_ingest(sources: list[JobSource], profile: SearchProfile, run_id: int
                                              canonical_seniority=classification["seniority"])
                         score, _ = score_job_fit_v1(canonical, profile=profile, learned_weights=load_learned_weights())
                         conn.execute("UPDATE jobs SET fit_score=? WHERE id=?", (score, job_id))
+                        index_payload = canonical_facts(payload) | {"source_id": report.label} | filter_context
+                        add_observation(conn, index_payload, source_type=job.provider, source_id=report.label,
+                                        document_id=job.external_id, authoritative=True, outcome="accepted",
+                                        canonical_job_id=job_id)
                         inserted += int(existing is None)
                         updated += int(existing is not None)
-                record_source_run(run_id, report, inserted=inserted, updated=updated, connection=conn)
+                    for job, decision in report.rejected_jobs:
+                        index_payload = canonical_facts(job.model_dump()) | {"source_id": report.label} | filter_context
+                        add_observation(conn, index_payload, source_type=job.provider,
+                                        source_id=report.label, document_id=job.external_id, authoritative=True,
+                                        outcome="rejected", reasons=list(decision.reason_codes))
+                record_source_run(run_id, report, inserted=inserted, updated=updated,
+                                  indexed=report.fetched_count if report.status == "success" else None, connection=conn)
     except BaseException as exc:
         _abort(run_id, f"{type(exc).__name__}: {exc}; unfinished source rolled back")
         raise
@@ -317,9 +331,10 @@ def get_discovery_status(run_id: int | None = None) -> dict[str, Any]:
             "successful_sources": len(successful), "failed_sources": len(failed),
             "fetched": fetched if successful else None, "passed": passed if successful else None,
             "inserted": sum(s["inserted"] for s in stats.values()) if selected else None,
+            "indexed": sum(s["indexed"] for s in successful if s["indexed"] is not None) if successful and all(s["indexed"] is not None for s in successful) else None,
             "updated": sum(s["updated"] for s in stats.values()) if selected else None,
             "yield_rate": rate(passed, fetched) if successful else None,
             "measurement_scope": "Selected run; successful source measurements only. Current corpus is reported separately.",
-            "source_results": [{k: s[k] for k in ("source_id", "fetch_status", "error", "inserted", "updated")} |
+            "source_results": [{k: s[k] for k in ("source_id", "fetch_status", "error", "inserted", "updated", "indexed")} |
                                {k: s[k] if s["fetch_status"] == "success" else None for k in ("fetched", "passed", "rejected")} for s in stats.values()],
             "current_corpus": concentration(metrics), "stale_source_warnings": warnings}

@@ -162,9 +162,9 @@ Useful focused checks:
 - Grow the knowledge graph and role packs for additional job families.
 - Keep adding regression tests around ingest, packaging, and dashboard filters as the workspace evolves.
 
-## Agent interface (v0.3.0)
+## Agent interface (v0.3.2)
 
-Job-Pipe exposes fourteen typed MCP tools for controlled source refresh and trials,
+Job-Pipe exposes twenty-seven typed MCP tools for controlled source refresh and trials,
 canonical search and scoring, evidence-based eligibility, tracking, saving, and
 application preparation. Read-only is the default. Network trials require
 `--enable-source-trials`, ingestion requires `--enable-ingest`, and saving/package
@@ -173,3 +173,13 @@ eligibility; no application is submitted externally.
 
 See [the agent interface guide](docs/AGENT_INTERFACE.md) for installation,
 Codex/Antigravity setup, permissions, schemas, and protocol validation.
+
+## Discovery index and employment inbox
+
+Job-Pipe can search a local SQLite FTS5 index of accepted and rejected ATS
+discoveries, with source observations and conservative deduplication. An
+optional read-only Gmail connection imports employment alerts and proposes
+application events without changing application statuses. Promotion to the
+canonical pipeline requires an identified ATS posting. See
+[Discovery index](docs/DISCOVERY_INDEX.md), [Inbox ingestion](docs/INBOX_INGESTION.md),
+and [Agent interface](docs/AGENT_INTERFACE.md) for permissions and commands.

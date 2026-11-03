@@ -129,6 +129,7 @@ CREATE TABLE IF NOT EXISTS source_run_stats (
     rejected INTEGER NOT NULL CHECK(rejected >= 0),
     inserted INTEGER NOT NULL CHECK(inserted >= 0),
     updated INTEGER NOT NULL CHECK(updated >= 0),
+    indexed INTEGER CHECK(indexed >= 0),
     PRIMARY KEY (run_id, source_id),
     CHECK(fetched = passed + rejected)
 );
@@ -137,6 +138,8 @@ CREATE INDEX IF NOT EXISTS idx_source_run_stats_source ON source_run_stats(sourc
 """
 
 SCHEMA += APPLICANT_SCHEMA
+from .discovery_index import DISCOVERY_SCHEMA
+SCHEMA += DISCOVERY_SCHEMA
 
 
 def connect(path: Path | None = None, *, mode: str = "rwc") -> sqlite3.Connection:
@@ -152,12 +155,15 @@ def connect(path: Path | None = None, *, mode: str = "rwc") -> sqlite3.Connectio
 
 def init_database(path: Path | None = None) -> None:
     with connect(path) as conn:
-        conn.executescript(SCHEMA)
+        conn.executescript("BEGIN IMMEDIATE;\n" + SCHEMA)
         _migrate_jobs(conn)
         _migrate_job_analysis(conn)
+        _migrate_source_run_stats(conn)
         conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_jobs_provider_external_id ON jobs(provider, external_id)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_jobs_review_queue ON jobs(status, fit_score DESC, discovered_at ASC, id ASC)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_jobs_source ON jobs(source_id)")
+        from .discovery_index import backfill_canonical
+        backfill_canonical(conn)
 
 
 def _migrate_jobs(conn: sqlite3.Connection) -> None:
@@ -207,6 +213,12 @@ def _migrate_job_analysis(conn: sqlite3.Connection) -> None:
     for column, ddl in required.items():
         if column not in columns:
             conn.execute(f"ALTER TABLE job_analysis ADD COLUMN {column} {ddl}")
+
+
+def _migrate_source_run_stats(conn: sqlite3.Connection) -> None:
+    columns = {row["name"] for row in conn.execute("PRAGMA table_info(source_run_stats)")}
+    if "indexed" not in columns:
+        conn.execute("ALTER TABLE source_run_stats ADD COLUMN indexed INTEGER")
 
 
 def _manual_external_id(data: dict[str, Any]) -> str:
@@ -310,6 +322,10 @@ def insert_job(data: dict[str, Any], review_status: str | None = None, *, connec
         if existing is None or existing["provenance"] != "manual":
             merged = dict(conn.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone())
             upsert_classification(job_id, classify_canonical_job(merged), connection=conn)
+        from .discovery_index import add_observation, canonical_facts
+        canonical = dict(conn.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone())
+        facts = canonical_facts(canonical)
+        add_observation(conn, facts, source_type="canonical_import", source_id=canonical.get("source_id") or "canonical:unattributed", document_id=str(job_id), canonical_job_id=job_id)
     return job_id
 
 
@@ -320,6 +336,12 @@ def update_job(job_id: int, data: dict[str, Any]) -> None:
     assignments = ", ".join(f"{key} = :{key}" for key in data if key != "id")
     with connect() as conn:
         conn.execute(f"UPDATE jobs SET {assignments} WHERE id = :id", data)
+        row = conn.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone()
+        if row:
+            from .discovery_index import add_observation, canonical_facts
+            canonical = dict(row)
+            facts = canonical_facts(canonical)
+            add_observation(conn, facts, source_type="canonical_import", source_id=canonical.get("source_id") or "canonical:unattributed", document_id=str(job_id), canonical_job_id=job_id)
 
 
 def set_review_status(job_id: int, status: str) -> None:
@@ -362,6 +384,10 @@ def upsert_classification(job_id: int, classification: Any, provenance: str = "d
             with conn:
                 return upsert_classification(job_id, classification, provenance, connection=conn)
         conn.execute("""INSERT INTO job_classifications (job_id, primary_role_family, secondary_role_families_json, seniority, role_evidence_json, seniority_evidence_json, provenance, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(job_id) DO UPDATE SET primary_role_family=excluded.primary_role_family, secondary_role_families_json=excluded.secondary_role_families_json, seniority=excluded.seniority, role_evidence_json=excluded.role_evidence_json, seniority_evidence_json=excluded.seniority_evidence_json, provenance=excluded.provenance, updated_at=excluded.updated_at""", (job_id, classification.primary_role_family, dump_json(list(classification.secondary_role_families)), classification.seniority, dump_json(list(classification.role_evidence)), dump_json(list(classification.seniority_evidence)), provenance, now_iso()))
+        indexed = conn.execute("SELECT id FROM discovered_jobs WHERE canonical_job_id=?", (job_id,)).fetchone()
+        if indexed:
+            from .discovery_index import refresh_projection
+            refresh_projection(conn, indexed[0])
 
 
 def get_application(job_id: int) -> sqlite3.Row | None:

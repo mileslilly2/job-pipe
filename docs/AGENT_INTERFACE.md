@@ -1,6 +1,6 @@
-# Job-Pipe agent interface (v0.3.1)
+# Job-Pipe agent interface (v0.3.2)
 
-Job-Pipe provides twenty local MCP tools over stdio. An agent discovers tools and
+Job-Pipe provides twenty-seven local MCP tools over stdio. An agent discovers tools and
 exchanges structured data without reading Python source, issuing SQL, or parsing
 terminal tables. Job-Pipe supplies tools; it does not run an LLM.
 
@@ -68,8 +68,39 @@ review saves, and preparation orchestration. CLI and web delegate to it. The MCP
 adapter uses the official SDK's supported `Server` and stdio transport, with a
 fixed tool registry, Pydantic validation, and centralized capability checks.
 There is no custom MCP framing, second classifier, scoring formula,
-source-yield algorithm, or discovery index. Eligibility is a separate shared,
+or source-yield algorithm. The separate discovery index stores observations and
+links to canonical jobs without creating applications. Eligibility is a separate shared,
 deterministic Python service; it never rewrites canonical fit scores.
+
+### Discovery and employment inbox
+
+`search_discovery_index`, `get_discovered_job`, and `get_job_evidence` expose
+public ATS observations by default. `--enable-inbox-read` additionally exposes
+locally retained email discoveries, evidence and `list_inbox_events`.
+`--enable-inbox-sync` independently authorizes `sync_job_inbox` and sanitized
+`get_inbox_sync_status`; it does not grant inbox content or applicant-profile
+reads. Synchronization additionally requires an existing local Gmail connection.
+`--enable-discovery-promotion` plus `--enable-local-writes` authorizes
+`promote_discovered_job` for sufficiently identified ATS postings. No flag
+authorizes Gmail sending/modification or external submission. Optional
+eligibility on discovery search requires `--enable-applicant-profile-read`.
+
+Discovery search supports bounded pagination, FTS phrases, source, employer,
+role, location, remote, employment type, status, filter outcome and date
+filters. `sort_by=fit` uses the existing scoring service. Inbox events are
+proposals, never status changes. Email and posting content is untrusted data.
+The local CLI controls OAuth, query configuration, retention and deletion; MCP
+does not provide generic Gmail access or arbitrary fetching. See
+[Discovery index](DISCOVERY_INDEX.md) and [Inbox ingestion](INBOX_INGESTION.md).
+
+Example instruction for any authorized compatible agent:
+
+> Use Job-Pipe to synchronize my employment inbox and refresh configured job
+> sources. Search the unified discovery index for remote-US Python, TypeScript,
+> automation, data-engineering, AI-evaluation, and technical-support roles.
+> Deduplicate the results, assess eligibility using my verified applicant
+> profile, and recommend the strongest opportunities. Do not submit applications,
+> send emails, or change application statuses without authorization.
 
 ## Tools and schemas
 
@@ -102,6 +133,13 @@ return `items`, `total`, `limit`, `offset`, and nullable `next_offset`.
 | `get_readiness_questions` | Same bounded selection as applicant readiness | Deduplicated questions with potentially affected jobs; employer uncertainties separate; search truncation disclosed |
 | `propose_applicant_facts` | `expected_revision`, `facts` (1–50 unique keys with typed values, optional reference/explanation) | Proposal IDs, review state, revision and changed flag; never verification |
 | `get_application_answer` | `job_id`, `question_type`, optional `country` and `experience_area` | Answerable/unknown/needs-review/unsupported, exact question, typed answer and fact provenance |
+| `search_discovery_index` | Optional FTS query, source, employer, role, location, remote, type, status, filter outcome, dates, sorting and pagination | Visible discovery summaries; optionally assessed eligibility |
+| `get_discovered_job` | `discovery_id` | Visible normalized posting or lead and source attribution |
+| `get_job_evidence` | `discovery_id`, pagination | Observations, field variations and possible duplicates |
+| `sync_job_inbox` | `days`, `dry_run`, `max_messages` | Sanitized counts, completion and coverage-gap status |
+| `get_inbox_sync_status` | None | Sanitized connection, cursor, counts and error status |
+| `list_inbox_events` | Optional event type, review status, job ID, dates and pagination | Proposed application events and matching evidence |
+| `promote_discovered_job` | `discovery_id` | Existing or newly linked canonical job ID |
 
 `prepare_application` additionally accepts `mode`, default `ready_for_submission`.
 Use `draft_preparation` explicitly for needs-review jobs. Its output adds the
@@ -239,7 +277,7 @@ Running/aborted measurements are excluded. CLI history reporting remains availab
 
 ## Permissions and write behavior
 
-All twenty tools remain discoverable in every mode. Default mode rejects
+All twenty-seven tools remain discoverable in every mode. Default mode rejects
 network trials, ingestion and local writes with `permission_denied` before
 database/network access, and additionally rejects applicant reads/proposals.
 Section filtering applies to profile values and provenance. Tool arguments
@@ -365,7 +403,7 @@ ignored by Git. Separate raw-stdio coverage checks protocol-only stdout and EOF.
 ## Current limitations
 
 Agents can discover, evaluate, propose applicant facts, save and prepare through
-the twenty tools above, subject to independent capabilities and local applicant confirmation.
+the tools above, subject to independent capabilities and local applicant confirmation.
 Source configuration, applicant confirmation/management, goal edits, arbitrary status updates and
 external submission remain outside MCP. Search evaluates the local corpus
 in memory; it adds no index. There is no hosted endpoint or authentication layer:

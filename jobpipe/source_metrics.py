@@ -40,23 +40,23 @@ def start_ingest_run(profile: SearchProfile) -> int:
         return int(cursor.lastrowid)
 
 
-def record_source_run(run_id: int, report: SourceDiscoveryReport, *, inserted: int = 0, updated: int = 0, connection: sqlite3.Connection | None = None) -> None:
+def record_source_run(run_id: int, report: SourceDiscoveryReport, *, inserted: int = 0, updated: int = 0, indexed: int | None = None, connection: sqlite3.Connection | None = None) -> None:
     with nullcontext(connection) if connection is not None else closing(connect()) as conn:
         if connection is None:
             with conn:
-                return record_source_run(run_id, report, inserted=inserted, updated=updated, connection=conn)
+                return record_source_run(run_id, report, inserted=inserted, updated=updated, indexed=indexed, connection=conn)
         conn.execute(
             """INSERT INTO source_run_stats
             (run_id, source_id, provider, company, source_json, fetch_status, error,
-             fetched, passed, rejected, inserted, updated)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             fetched, passed, rejected, inserted, updated, indexed)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(run_id, source_id) DO UPDATE SET
                 fetch_status = excluded.fetch_status, error = excluded.error,
                 fetched = excluded.fetched, passed = excluded.passed, rejected = excluded.rejected,
-                inserted = excluded.inserted, updated = excluded.updated""",
+                inserted = excluded.inserted, updated = excluded.updated, indexed = excluded.indexed""",
             (run_id, report.label, report.source.provider, report.source.company,
              dump_json(report.source.model_dump()), report.status, report.error,
-             report.fetched_count, report.passed_count, report.rejected_count, inserted, updated),
+             report.fetched_count, report.passed_count, report.rejected_count, inserted, updated, indexed),
         )
 
 

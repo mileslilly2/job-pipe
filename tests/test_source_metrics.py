@@ -30,7 +30,8 @@ def configure(*sources):
 def database_snapshot():
     with sqlite3.connect("file:jobpipe.db?mode=ro", uri=True) as conn:
         tables = [row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")]
-        return {name: conn.execute(f'SELECT * FROM "{name}" ORDER BY rowid').fetchall() for name in tables}
+        # FTS5 shadow tables can be WITHOUT ROWID.
+        return {name: sorted(conn.execute(f'SELECT * FROM "{name}"').fetchall(), key=repr) for name in tables}
 
 
 def file_snapshot():
