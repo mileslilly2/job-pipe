@@ -2,11 +2,12 @@
 from __future__ import annotations
 
 import base64
+import html
 from email.utils import parseaddr
 from html.parser import HTMLParser
 import re
 from typing import Any
-from .discovery_index import normalize_url
+from .discovery_index import _alert_identity, normalize_url
 
 MAX_TEXT = 1024 * 1024
 MAX_CANDIDATES = 50
@@ -28,6 +29,8 @@ class SafeHTML(HTMLParser):
             return
         if tag in {"p", "div", "li", "br", "tr", "h1", "h2", "h3"}:
             self.parts.append("\n")
+            if self.href:
+                self.link_text.append("\n")
         if tag == "a":
             self.href = dict(attrs).get("href")
             self.link_text = []
@@ -37,7 +40,7 @@ class SafeHTML(HTMLParser):
             self.hidden -= 1
             return
         if not self.hidden and tag == "a" and self.href:
-            self.links.append((" ".join(" ".join(self.link_text).split()), self.href))
+            self.links.append(("".join(self.link_text).strip(), self.href))
             self.href = None
 
     def handle_data(self, data: str) -> None:
@@ -45,6 +48,103 @@ class SafeHTML(HTMLParser):
             self.parts.append(data)
             if self.href:
                 self.link_text.append(data)
+
+
+class AlertCards(HTMLParser):
+    """Read explicitly marked card containers without crossing card boundaries."""
+    CARD_CLASSES = {"job-card", "job-alert-card", "job-card-container"}
+    FIELD_CLASSES = {"job-title": "title", "job-card-title": "title", "company": "company",
+                     "company-name": "company", "job-company": "company", "job-location": "location",
+                     "location": "location", "employment-type": "employment_type"}
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.stack: list[tuple[str, str | None, bool]] = []
+        self.card: dict[str, Any] | None = None
+        self.cards: list[tuple[str, str]] = []
+        self.hidden = 0
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag in {"script", "style", "head"}:
+            self.hidden += 1
+        classes = set((dict(attrs).get("class") or "").lower().split())
+        root = not self.hidden and self.card is None and bool(classes & self.CARD_CLASSES)
+        if root:
+            self.card = {"fields": {}, "links": []}
+        field = next((self.FIELD_CLASSES[c] for c in sorted(classes) if c in self.FIELD_CLASSES), None)
+        if tag not in {"br", "img", "hr", "meta", "input", "link"}:
+            self.stack.append((tag, field, root))
+        if self.card is not None and not self.hidden and tag == "a":
+            href = dict(attrs).get("href")
+            if href:
+                self.card["links"].append(href)
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag in {"script", "style", "head"} and self.hidden:
+            self.hidden -= 1
+        if not self.stack or self.stack[-1][0] != tag:
+            return
+        _, _, root = self.stack.pop()
+        if root and self.card is not None:
+            fields = {k: " ".join("".join(v).split()) for k, v in self.card["fields"].items()}
+            links = list(dict.fromkeys(u for u in self.card["links"] if normalize_url(u)))
+            if fields.get("title") and len(links) == 1:
+                label = "\n".join([fields["title"]] + [prefix + fields[k] for k, prefix in (("company", "🏢 "), ("location", "📍 "), ("employment_type", "📄 ")) if fields.get(k)])
+                self.cards.append((label, links[0]))
+            self.card = None
+
+    def handle_data(self, data: str) -> None:
+        if self.card is None or self.hidden:
+            return
+        field = next((item[1] for item in reversed(self.stack) if item[1]), None)
+        if field:
+            self.card["fields"].setdefault(field, []).append(data)
+
+
+class MarkedCards(HTMLParser):
+    """Associate explicitly marked fields with a single title link in a container."""
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.stack: list[dict[str, Any]] = []
+        self.cards: list[tuple[str, str]] = []
+        self.hidden = 0
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag in {"script", "style", "head"}:
+            self.hidden += 1
+        if self.hidden:
+            return
+        if tag in {"br", "img", "hr", "meta", "input", "link"}:
+            if tag == "br":
+                self.handle_data("\n")
+            return
+        href = dict(attrs).get("href") if tag == "a" else None
+        self.stack.append({"tag": tag, "text": "", "links": [], "href": href})
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag in {"script", "style", "head"} and self.hidden:
+            self.hidden -= 1
+            return
+        if self.hidden or not self.stack or self.stack[-1]["tag"] != tag:
+            return
+        node = self.stack.pop()
+        if node["href"] and normalize_url(node["href"]):
+            node["links"].append((node["text"].strip(), node["href"]))
+        text = node["text"]
+        if text.count("🏢") == 1 and text.count("📍") == 1 and len(node["links"]) == 1:
+            label, url = node["links"][0]
+            prefix = " ".join(text.split("🏢", 1)[0].split())
+            linked = " ".join(label.split())
+            if linked and prefix.startswith(linked) and not any(item[1] == url for item in self.cards):
+                self.cards.append((text, url))
+        if self.stack:
+            parent = self.stack[-1]
+            parent["text"] = (parent["text"] + " " + text)[:4000]
+            parent["links"].extend(node["links"][:MAX_CANDIDATES * 5])
+
+    def handle_data(self, data: str) -> None:
+        if self.stack and not self.hidden:
+            self.stack[-1]["text"] = (self.stack[-1]["text"] + data)[:4000]
 
 
 def decode_message(message: dict[str, Any]) -> tuple[str, list[tuple[str, str]], bool]:
@@ -94,22 +194,69 @@ def decode_message(message: dict[str, Any]) -> tuple[str, list[tuple[str, str]],
     html_text: list[str] = []
     for html in htmls:
         parser = SafeHTML()
+        cards = AlertCards()
+        marked = MarkedCards()
         try:
             parser.feed(html)
+            cards.feed(html)
+            marked.feed(html)
             html_text.append("".join(parser.parts))
-            links.extend(parser.links[:MAX_CANDIDATES * 5])
+            card_urls = {url for _, url in cards.cards}
+            marked_cards = [item for item in marked.cards if item[1] not in card_urls]
+            card_urls.update(url for _, url in marked_cards)
+            links.extend((cards.cards + marked_cards + [link for link in parser.links if link[1] not in card_urls])[:MAX_CANDIDATES * 5])
         except (ValueError, RecursionError):
             limited = True
     text = "\n".join(texts or html_text)
-    if not links:
+    if not links or texts:
         prior = ""
+        block: list[str] = []
+        text_links: list[tuple[str, str]] = []
         for line in text.splitlines():
+            if not line.strip():
+                block = []
+                continue
             urls = re.findall(r"https?://[^\s<>\"']+", line)
-            for url in urls[:MAX_CANDIDATES * 5 - len(links)]:
+            for url in urls[:MAX_CANDIDATES * 5 - len(text_links)]:
                 label = line.replace(url, "").strip(" -|:<>\t") or prior
-                links.append((label, url.rstrip(".,)>")))
+                if block and any(re.match(r"^(?:🏢|📍|📄|company:|location:|employment type:)", part, re.I) for part in block):
+                    label = "\n".join(block)
+                text_links.append((label, url.rstrip(".,)>")))
+                block = []
             if line.strip() and not urls:
                 prior = line.strip()[:250]
+                block.append(prior)
+        if not links:
+            links = text_links
+        else:
+            # Alternative MIME parts may carry richer card fields. Associate only
+            # a unique matching posting URL/ID and consistent title and fields.
+            for label, url in text_links:
+                rich = normalize_card(label, url)
+                if not rich.get("company") or not rich.get("location"):
+                    continue
+                identity = _alert_identity(normalize_url(url))
+                matches = [i for i, (_, href) in enumerate(links)
+                           if (identity and _alert_identity(normalize_url(href)) == identity)
+                           or (normalize_url(url) and normalize_url(url) == normalize_url(href))]
+                if len(matches) != 1:
+                    continue
+                i = matches[0]
+                old_label, old_url = links[i]
+                old = normalize_card(old_label, old_url)
+                def same(a: Any, b: Any) -> bool:
+                    return " ".join(str(a or "").casefold().split()) == " ".join(str(b or "").casefold().split())
+                old_title = old.get("title") or ""
+                rich_title = rich.get("title") or ""
+                logo_title = rich_title + " " + rich["company"][0]
+                if not (same(old_title, rich_title) or same(old_title, logo_title)
+                        or re.match(r"^(?:view|apply)\b", old_title, re.I)):
+                    continue
+                if any(old.get(field) and rich.get(field) and not same(old[field], rich[field])
+                       for field in ("company", "location", "employment_type")):
+                    continue
+                if not old.get("company") or not old.get("location"):
+                    links[i] = (label, old_url)
     return text[:MAX_TEXT], links, limited
 
 
@@ -141,6 +288,51 @@ def classify(sender: str, subject: str, text: str) -> tuple[str, list[str]]:
     return "unrelated", []
 
 
+def normalize_card(label: str, url: str) -> dict[str, Any]:
+    """Extract only explicit card fields; never infer an employer from the sender."""
+    raw = html.unescape(label)
+    lines = [" ".join(line.split()) for line in raw.splitlines() if line.strip()]
+    # Emoji boundaries are useful even when an HTML anchor flattens the card.
+    lines = [piece.strip() for line in lines for piece in re.split(r"(?=[🏢📍📄🕐])", line) if piece.strip()]
+    title = lines[0] if lines else ""
+    fields: dict[str, Any] = {}
+    for line in lines[1:]:
+        for pattern, name in ((r"^(?:🏢|company:)\s*", "company"), (r"^(?:📍|location:)\s*", "location"), (r"^(?:📄|employment type:)\s*", "employment_type")):
+            if re.match(pattern, line, re.I):
+                fields[name] = re.sub(pattern, "", line, flags=re.I).strip() or None
+    ambiguous_initial = False
+    if fields.get("company") and "🏢" in raw:
+        initial = re.search(r"\s+([A-Za-z])$", title)
+        if initial and initial.group(1).casefold() == fields["company"][0].casefold():
+            # Roman level I after a role name is a meaningful title suffix.
+            if initial.group(1).casefold() == "i" and re.search(r"\b(?:engineer|developer|analyst|specialist|consultant)\s+i$", title, re.I):
+                ambiguous_initial = True
+            else:
+                title = title[:initial.start()].rstrip()
+        elif initial:
+            ambiguous_initial = True
+    flags = []
+    if ambiguous_initial:
+        flags.append("ambiguous_logo_initial")
+    if re.search(r"🏢|📍|🕐|\b(?:view this role|apply now)\b", title, re.I):
+        flags.append("title_contamination")
+    if not fields.get("company"):
+        flags.append("missing_company")
+    if not fields.get("location"):
+        flags.append("missing_location")
+    remote_text = " ".join([title, str(fields.get("location") or "")])
+    remote = re.search(r"\b(remote|hybrid|on[ -]?site)\b", remote_text, re.I)
+    if remote:
+        fields["remote_type"] = remote.group(1).lower()
+    method = ("linkedin_card_parser" if _alert_identity(normalize_url(url)) else
+              "vaia_card_parser" if any(x in raw for x in ("🏢", "📍", "📄")) else "generic_link_parser")
+    provenance = {key: {"source_type": "gmail", "extraction_method": method, "evidence_status": "email_derived_unverified"}
+                  for key, value in {"title": title, **fields}.items() if value}
+    return {"title": title, **fields, "source_url": url, "lead_type": "unverified_job_lead",
+            "extraction_method": method, "extraction_version": "0.3.2.1", "quality_flags": flags,
+            "extraction_field_provenance": provenance}
+
+
 def extract(message: dict[str, Any]) -> dict[str, Any]:
     payload = message.get("payload") if isinstance(message.get("payload"), dict) else {}
     raw_headers = payload.get("headers") if isinstance(payload.get("headers"), list) else []
@@ -151,7 +343,7 @@ def extract(message: dict[str, Any]) -> dict[str, Any]:
     candidates: list[dict[str, Any]] = []
     if category == "job_alert":
         for label, url in links:
-            label = " ".join(label.split())[:250]
+            label = label[:2000]
             if not normalize_url(url):
                 continue
             if not label or len(label) < 4 or re.search(r"^(?:view|apply|unsubscribe|privacy|settings|see all|learn more|logo)\b", label, re.I):
@@ -159,9 +351,15 @@ def extract(message: dict[str, Any]) -> dict[str, Any]:
             if not re.search(r"\b(?:engineer|developer|analyst|specialist|support|technician|contractor|architect|manager|consultant|designer|scientist|evaluator|automation|operator)\b", label, re.I):
                 continue
             # Recognize explicit title/company separators only; never infer a company.
-            parts = re.split(r"\s+(?:at|@|\|)\s+", label, maxsplit=1, flags=re.I)
-            candidates.append({"title": parts[0], "company": parts[1] if len(parts) > 1 else None,
-                               "source_url": url, "lead_type": "unverified_job_lead"})
+            candidate = normalize_card(label, url)
+            if not candidate.get("company"):
+                parts = re.split(r"\s+(?:at|@|\|)\s+", candidate["title"], maxsplit=1, flags=re.I)
+                candidate["title"] = parts[0]
+                if len(parts) > 1:
+                    candidate["company"] = parts[1]
+                    candidate["quality_flags"].remove("missing_company")
+                    candidate["extraction_field_provenance"]["company"] = {"source_type": "gmail", "extraction_method": candidate["extraction_method"], "evidence_status": "email_derived_unverified"}
+            candidates.append(candidate)
             if len(candidates) >= MAX_CANDIDATES:
                 limited = True
                 break

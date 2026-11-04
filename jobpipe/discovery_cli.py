@@ -115,6 +115,17 @@ def events(event_type: str = None, review_status: str = None, job_id: int = None
     _output(_run(inbox.events, event_type=event_type, review_status=review_status, job_id=job_id, limit=limit, offset=offset), as_json)
 
 
+@inbox_app.command("extraction-audit")
+def extraction_audit(sample: int = typer.Option(10, min=0, max=100), as_json: bool = typer.Option(False, "--json")) -> None:
+    _output(_run(inbox.extraction_audit, sample=sample), as_json)
+
+
+@inbox_app.command("reprocess")
+def reprocess(dry_run: bool = False, limit: int = typer.Option(50, min=1, max=1000),
+              offset: int = typer.Option(0, min=0), as_json: bool = typer.Option(False, "--json")) -> None:
+    _output(_run(inbox.reprocess, dry_run=dry_run, limit=limit, offset=offset), as_json)
+
+
 @inbox_app.command("messages")
 def messages(limit: int = typer.Option(20, min=1, max=100), offset: int = typer.Option(0, min=0),
              as_json: bool = typer.Option(False, "--json")) -> None:

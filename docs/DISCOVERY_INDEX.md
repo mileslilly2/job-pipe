@@ -1,5 +1,11 @@
 # Discovery index
 
+Email extraction quality is available via `jobpipe inbox extraction-audit`.
+Local bounded reprocessing may revise unambiguous email observations while
+retaining prior facts in revision records and refreshing private/public search
+projections. It never turns email evidence into an employer observation; ATS
+facts retain precedence. See the inbox guide for refetch and backup requirements.
+
 Job-Pipe keeps discoveries in the workspace SQLite database independently of the
 canonical jobs and applications. An ATS ingest indexes both accepted and rejected
 postings. Only jobs passing the existing filter enter the canonical pipeline.

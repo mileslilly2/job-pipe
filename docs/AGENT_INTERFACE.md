@@ -1,5 +1,9 @@
 # Job-Pipe agent interface (v0.3.2)
 
+Extraction audit and reprocessing are local inbox CLI operations. They do not
+grant MCP clients Gmail access or an indirect write capability; existing discovery
+permissions and public/private search boundaries continue to apply.
+
 Job-Pipe provides twenty-seven local MCP tools over stdio. An agent discovers tools and
 exchanges structured data without reading Python source, issuing SQL, or parsing
 terminal tables. Job-Pipe supplies tools; it does not run an LLM.

@@ -183,3 +183,10 @@ application events without changing application statuses. Promotion to the
 canonical pipeline requires an identified ATS posting. See
 [Discovery index](docs/DISCOVERY_INDEX.md), [Inbox ingestion](docs/INBOX_INGESTION.md),
 and [Agent interface](docs/AGENT_INTERFACE.md) for permissions and commands.
+
+## Email extraction review
+
+Use `jobpipe inbox extraction-audit --json` to inspect extraction quality and
+`jobpipe inbox reprocess --dry-run --limit 50 --json` to preview bounded
+corrections. See [inbox ingestion](docs/INBOX_INGESTION.md) for backup, Gmail
+refetch, privacy, and recovery details before applying corrections.

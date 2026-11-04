@@ -12,3 +12,10 @@ __pycache__/
 venv/
 .venv/
 
+
+# Google OAuth credentials
+client_secret*.json
+client_secrets*.json
+credentials.json
+token.json
+oauth_token*.json

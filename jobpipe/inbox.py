@@ -1,7 +1,7 @@
 """Read-only Gmail synchronization with resumable, bounded local processing."""
 from __future__ import annotations
 
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, ExitStack
 from datetime import datetime, timedelta, timezone
 from email.utils import parseaddr
 from functools import wraps
@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import re
+import sqlite3
 import tempfile
 import threading
 import time
@@ -21,8 +22,8 @@ except ImportError:  # The optional inbox connector requires POSIX locking.
     fcntl = None
 
 from . import db
-from .discovery_index import _alert_identity, add_observation, normalize_url, refresh_projection
-from .inbox_extract import extract
+from .discovery_index import _alert_identity, _possible_duplicates, add_observation, normalize_url, refresh_projection
+from .inbox_extract import extract, normalize_card
 from .utils import now_iso, root_dir
 
 SCOPE = "https://www.googleapis.com/auth/gmail.readonly"
@@ -289,6 +290,210 @@ def messages(*, limit: int = 20, offset: int = 0) -> dict[str, Any]:
     for item in items:
         item.pop("evidence_json")
     return {"items": items, "total": total, "limit": limit, "offset": offset, "next_offset": offset + limit if offset + limit < total else None}
+
+
+def extraction_audit(*, sample: int = 10) -> dict[str, Any]:
+    """Report quality without emitting message text or URLs."""
+    rows = db.fetch_all("""SELECT p.discovery_id,p.payload FROM discovery_private p
+        WHERE EXISTS (SELECT 1 FROM job_observations o WHERE o.discovery_id=p.discovery_id AND o.source_type='gmail')
+        ORDER BY p.discovery_id""")
+    counts = dict.fromkeys(("total", "missing_employer", "missing_location", "missing_posting_url",
+        "missing_provider_identity", "contaminated_title", "possible_duplicates", "verified_identities",
+        "unknown_role_family", "needs_review"), 0)
+    examples = []
+    categories = dict.fromkeys(("structured_complete", "structured_partial", "needs_review", "invalid_candidate"), 0)
+    for row in rows:
+        facts = json.loads(row["payload"])
+        flags = []
+        for field, metric in (("company", "missing_employer"), ("location", "missing_location"), ("source_url", "missing_posting_url")):
+            if not facts.get(field):
+                counts[metric] += 1
+                flags.append(metric)
+        if not _alert_identity(normalize_url(facts.get("source_url"))) and not facts.get("external_id"):
+            counts["missing_provider_identity"] += 1
+            flags.append("missing_provider_identity")
+        if re.search(r"🏢|📍|🕐|\b(?:view this role|apply now)\b", facts.get("title") or "", re.I):
+            counts["contaminated_title"] += 1
+            flags.append("contaminated_title")
+        if "ambiguous_logo_initial" in (facts.get("quality_flags") or []):
+            flags.append("ambiguous_logo_initial")
+        if facts.get("role_family") in (None, "other"):
+            counts["unknown_role_family"] += 1
+        if facts.get("verification_status") == "employer_observed":
+            counts["verified_identities"] += 1
+        if db.fetch_one("SELECT 1 FROM discovery_duplicates WHERE left_id=? OR right_id=? LIMIT 1", (row["discovery_id"], row["discovery_id"])):
+            counts["possible_duplicates"] += 1
+        if flags:
+            counts["needs_review"] += 1
+            if len(examples) < sample:
+                examples.append({"discovery_id": row["discovery_id"], "flags": flags})
+        if not facts.get("title"):
+            categories["invalid_candidate"] += 1
+        elif "contaminated_title" in flags or "ambiguous_logo_initial" in flags:
+            categories["needs_review"] += 1
+        elif flags:
+            categories["structured_partial"] += 1
+        else:
+            categories["structured_complete"] += 1
+        counts["total"] += 1
+    return {"counts": counts, "quality_categories": categories, "review_sample": examples, "missing_fields_note": "Source absence and parser failure are unknown without refetch."}
+
+
+def _retained_card_candidate(conn: Any, observation: Any, facts: dict[str, Any], candidate: dict[str, Any]) -> dict[str, Any] | None:
+    """Recover marked fields only from this matched observation's own history."""
+    history = [facts]
+    history.extend(json.loads(row[0]) for row in conn.execute(
+        "SELECT previous_facts_json FROM inbox_observation_revisions WHERE observation_id=? ORDER BY id DESC LIMIT 20", (observation["id"],)))
+    retained = next((item for item in history if "🏢" in str(item.get("title") or "") and "📍" in str(item.get("title") or "")), None)
+    if retained is None:
+        return candidate
+    parsed = normalize_card(retained["title"], retained.get("source_url") or candidate.get("source_url") or "")
+    if not parsed.get("title") or not parsed.get("company") or not parsed.get("location"):
+        return None
+    def comparable(value: Any) -> str:
+        return " ".join(str(value or "").split()).casefold()
+    candidate_title = comparable(candidate.get("title"))
+    recovered_title = comparable(parsed["title"])
+    logo_title = recovered_title + " " + parsed["company"][0].casefold()
+    if candidate_title not in {recovered_title, logo_title}:
+        return None
+    for field in ("company", "location", "employment_type"):
+        if parsed.get(field):
+            for other in (candidate.get(field), facts.get(field)):
+                if other and comparable(other) != comparable(parsed[field]):
+                    return None
+    result = dict(candidate)
+    provenance = dict(candidate.get("extraction_field_provenance") or {})
+    evidence = {"source_type": "gmail", "extraction_method": "retained_observation_card_parser", "evidence_status": "email_derived_unverified"}
+    if candidate_title != recovered_title:
+        result["title"] = parsed["title"]
+        provenance["title"] = evidence
+    for field in ("company", "location", "employment_type"):
+        if parsed.get(field) and not candidate.get(field):
+            result[field] = parsed[field]
+            provenance[field] = evidence
+    result["extraction_field_provenance"] = provenance
+    result["quality_flags"] = [flag for flag in candidate.get("quality_flags", [])
+                               if not (flag == "missing_company" and result.get("company"))
+                               and not (flag == "missing_location" and result.get("location"))]
+    if "ambiguous_logo_initial" in parsed.get("quality_flags", []) and "ambiguous_logo_initial" not in result["quality_flags"]:
+        result["quality_flags"].append("ambiguous_logo_initial")
+    return result
+
+
+@_locked
+def reprocess(*, dry_run: bool = False, limit: int = 50, offset: int = 0, provider: Any = None) -> dict[str, Any]:
+    """Refetch existing messages and revise only unambiguously matched observations."""
+    if not 1 <= limit <= 1000 or offset < 0:
+        raise _error("invalid_arguments", "Limit must be 1–1000 and offset must be nonnegative.")
+    account = db.fetch_one("SELECT account_ref FROM inbox_account WHERE id=1")
+    if not account or not account[0]:
+        raise _error("configuration_error", "Connect Gmail before reprocessing.")
+    account_ref = account[0]
+    provider = provider or GmailProvider(_load_credentials())
+    profile = provider.profile()
+    if hashlib.sha256(str(profile.get("emailAddress") or "").strip().lower().encode()).hexdigest() != account_ref:
+        raise _error("configuration_error", "Connected Gmail account does not match the workspace.")
+    counts = dict.fromkeys(("selected", "corrected", "unchanged", "review", "failed", "identity_conflicts"), 0)
+    proposals: list[dict[str, Any]] = []
+    messages = db.fetch_all("""SELECT m.message_id FROM inbox_messages m WHERE m.account_ref=? AND m.suppressed=0
+        AND EXISTS (SELECT 1 FROM job_observations o WHERE o.source_type='gmail' AND substr(o.document_id,1,length(m.account_ref||':'||m.message_id||':'))=m.account_ref||':'||m.message_id||':')
+        ORDER BY m.message_id LIMIT ? OFFSET ?""", (account_ref, limit, offset))
+    with ExitStack() as stack:
+        source = stack.enter_context(closing(db.connect(mode="rw" if not dry_run else "ro")))
+        if dry_run:
+            conn = stack.enter_context(closing(sqlite3.connect(":memory:")))
+            conn.row_factory = sqlite3.Row
+            source.backup(conn)
+        else:
+            conn = source
+        with conn:
+            conn.execute("""CREATE TABLE IF NOT EXISTS inbox_observation_revisions (
+                    id INTEGER PRIMARY KEY, observation_id INTEGER NOT NULL REFERENCES job_observations(id) ON DELETE CASCADE,
+                    previous_facts_json TEXT NOT NULL, revised_at TEXT NOT NULL, extraction_version TEXT NOT NULL)""")
+        for message in messages:
+            counts["selected"] += 1
+            mid = message[0]
+            try:
+                fetched = provider.get_message(mid)
+                result = extract(fetched)
+                if fetched.get("jobpipe_limited") or result["limited"]:
+                    counts["review"] += 1
+                    continue
+            except Exception:
+                counts["failed"] += 1
+                continue
+            prefix = f"{account_ref}:{mid}:"
+            old = conn.execute("SELECT * FROM job_observations WHERE source_type='gmail' AND substr(document_id,1,?)=? ORDER BY id", (len(prefix), prefix)).fetchall()
+            candidates = result["candidates"]
+            # Historical multiple versions or changed card counts cannot be matched safely by position.
+            if len(old) != len(candidates) or len({r['document_id'] for r in old}) != len(old):
+                counts["review"] += 1
+                continue
+            pairs = []
+            remaining = list(range(len(candidates)))
+            for row in old:
+                facts = json.loads(row["facts_json"])
+                key = _alert_identity(normalize_url(facts.get("source_url")))
+                matches = [i for i in remaining if key and _alert_identity(normalize_url(candidates[i].get("source_url"))) == key]
+                if not key:
+                    old_url = normalize_url(facts.get("source_url"))
+                    matches = [i for i in remaining if old_url and normalize_url(candidates[i].get("source_url")) == old_url]
+                if len(matches) != 1:
+                    break
+                i = matches[0]
+                remaining.remove(i)
+                pairs.append((row, facts, candidates[i]))
+            if len(pairs) != len(old):
+                counts["review"] += 1
+                continue
+            changes = []
+            conflict = False
+            review = False
+            for row, facts, candidate in pairs:
+                candidate = _retained_card_candidate(conn, row, facts, candidate)
+                if candidate is None:
+                    review = True
+                    break
+                new = dict(facts)
+                for key in ("title", "company", "location", "remote_type", "employment_type", "salary_text", "source_url", "extraction_method", "extraction_version", "quality_flags", "extraction_field_provenance"):
+                    if key in candidate:
+                        new[key] = candidate[key]
+                identity = _alert_identity(normalize_url(new.get("source_url")))
+                existing = conn.execute("SELECT discovery_id FROM discovery_identities WHERE kind='alert_posting' AND value=?", (identity,)).fetchone() if identity else None
+                if existing and existing[0] != row["discovery_id"]:
+                    conflict = True
+                    break
+                if new != facts:
+                    changes.append((row, new, identity))
+            if review:
+                counts["review"] += 1
+                continue
+            if conflict:
+                counts["identity_conflicts"] += 1
+                continue
+            if not changes:
+                counts["unchanged"] += 1
+                continue
+            try:
+                with conn:
+                    for row, new, identity in changes:
+                        blob = json.dumps(new, sort_keys=True, ensure_ascii=True, separators=(",", ":"))
+                        fingerprint = hashlib.sha256((blob + json.dumps([row["outcome"], json.loads(row["reasons_json"] or "[]")], sort_keys=True)).encode()).hexdigest()
+                        conn.execute("INSERT INTO inbox_observation_revisions(observation_id,previous_facts_json,revised_at,extraction_version) VALUES(?,?,?,?)", (row["id"], row["facts_json"], now_iso(), "0.3.2.1"))
+                        conn.execute("UPDATE job_observations SET facts_json=?,fingerprint=?,source_url=? WHERE id=?", (blob, fingerprint, normalize_url(new.get("source_url")), row["id"]))
+                        if identity:
+                            conn.execute("INSERT OR IGNORE INTO discovery_identities(kind,value,discovery_id) VALUES('alert_posting',?,?)", (identity, row["discovery_id"]))
+                        refresh_projection(conn, row["discovery_id"])
+                        _possible_duplicates(conn, row["discovery_id"], new, True)
+            except Exception:
+                counts["failed"] += 1
+                continue
+            for row, new, _ in changes:
+                old_facts = json.loads(row["facts_json"])
+                proposals.append({"discovery_id": row["discovery_id"], "changed_fields": sorted(k for k in new if new.get(k) != old_facts.get(k))})
+            counts["corrected"] += 1
+    return {"dry_run": dry_run, "counts": counts, "proposals": proposals, "next_offset": offset + len(messages) if len(messages) == limit else None}
 
 
 def _match_event(conn: Any, subject: str, text: str) -> tuple[int | None, str, list[str]]:
@@ -608,6 +813,8 @@ def purge(message_id: str | None = None) -> dict[str, int]:
         for mid in ids:
             prefix = f"{account[0]}:{mid}:"
             affected = [r[0] for r in conn.execute("SELECT DISTINCT discovery_id FROM job_observations WHERE private=1 AND substr(document_id,1,?)=?", (len(prefix), prefix))]
+            if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='inbox_observation_revisions'").fetchone():
+                conn.execute("DELETE FROM inbox_observation_revisions WHERE observation_id IN (SELECT id FROM job_observations WHERE private=1 AND substr(document_id,1,?)=?)", (len(prefix), prefix))
             observations += conn.execute("DELETE FROM job_observations WHERE private=1 AND substr(document_id,1,?)=?", (len(prefix), prefix)).rowcount
             conn.execute("DELETE FROM inbox_events WHERE account_ref=? AND message_id=?", (account[0], mid))
             conn.execute("UPDATE inbox_messages SET thread_id=NULL,received_at=NULL,sender=NULL,subject=NULL,classification=NULL,evidence_json=NULL,suppressed=1 WHERE account_ref=? AND message_id=?", (account[0], mid))

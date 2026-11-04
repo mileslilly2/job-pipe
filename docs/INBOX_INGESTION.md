@@ -92,3 +92,47 @@ filesystem snapshots, and backups may retain old bytes.
 No live Gmail access is required for tests. The stdio acceptance test injects
 synthetic messages and fake transports into isolated subprocesses; it is not
 evidence of a live Google authorization or inbox import.
+
+## Extraction review and reprocessing
+
+Extraction decodes bounded MIME content, identifies employment messages, extracts
+card fields, normalizes explicit values, and records quality flags before the
+discovery service resolves identity. LinkedIn job URLs retain their original
+reference and use the listing ID for identity; Vaia and StudySmarter-style emoji
+card fields are separated inside a job link or an unambiguous surrounding card.
+Generic layouts remain conservative.
+These email-derived facts are unverified, even when structurally complete.
+Missing fields may reflect either source absence or parser limitations.
+
+To review a previous import, from the workspace root:
+
+```fish
+jobpipe inbox extraction-audit --json
+jobpipe inbox reprocess --dry-run --limit 50 --json
+test ! -e jobpipe-backup.sqlite3; and sqlite3 jobpipe.db '.backup jobpipe-backup.sqlite3'
+jobpipe inbox reprocess --limit 50 --json
+jobpipe discovery check
+```
+
+Choose a new backup filename if the suggested file already exists. Confirm the
+backup command succeeded before applying changes. Use the returned `next_offset`
+with `--offset` for subsequent batches, previewing each batch first. The limit
+counts source messages. Reprocessing refetches existing unsuppressed messages
+using the configured read-only Gmail account; it does not fetch job links or
+attachments. It preserves the sync cursor and pending progress and uses the
+inbox lock. Dry-run previews changed field names without writing SQLite or
+credentials. Failures are counted without exposing message content; retry the
+batch after fixing access. Ambiguous card matches, historical multiple versions,
+changed card counts and identity conflicts require review and are left unchanged.
+For a matched Gmail observation, explicitly marked fields retained in its old
+title can fill fields missing from the refetched card. Conflicting extracted
+values require review; recovered fields remain unverified email evidence.
+Keep the database backup for rollback; restore it only with Job-Pipe stopped.
+After verification, continue ordinary synchronization. `discovery reindex` can
+rebuild projections' FTS tables if `discovery check` reports an index problem.
+Revision records contain prior extracted facts and are removed by inbox purge.
+
+The classifier treats the explicit title "Salesforce Developer" as software
+engineering. "Applied AI Engineer" alone does not identify a specific machine
+learning, research, or evaluation role, so it remains `other` without further
+classification evidence.
