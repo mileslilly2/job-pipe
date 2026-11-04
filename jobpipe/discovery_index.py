@@ -79,6 +79,13 @@ CREATE TABLE IF NOT EXISTS inbox_events (
  evidence_json TEXT NOT NULL, confidence TEXT NOT NULL, received_at TEXT,
  review_status TEXT NOT NULL DEFAULT 'pending', UNIQUE(account_ref,message_id,event_type)
 );
+CREATE TABLE IF NOT EXISTS discovery_verification_attempts (
+ id INTEGER PRIMARY KEY, discovery_id INTEGER NOT NULL REFERENCES discovered_jobs(id),
+ attempted_at TEXT NOT NULL, status TEXT NOT NULL, candidate_sources_json TEXT NOT NULL,
+ authoritative_source_json TEXT, evidence_json TEXT NOT NULL, error_code TEXT,
+ stale_after TEXT NOT NULL, verified_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_verification_latest ON discovery_verification_attempts(discovery_id,id DESC);
 """
 
 
@@ -134,7 +141,7 @@ def add_observation(conn: sqlite3.Connection, facts: dict[str, Any], *, source_t
                     source_id: str, document_id: str, private: bool = False,
                     authoritative: bool = False, outcome: str | None = None,
                     reasons: list[str] | None = None, canonical_job_id: int | None = None,
-                    observed_at: str | None = None) -> tuple[int, bool]:
+                    observed_at: str | None = None, target_discovery_id: int | None = None) -> tuple[int, bool]:
     """Add a sourced observation using strong identity only; caller owns transaction."""
     seen_at = datetime.now(timezone.utc).isoformat(timespec="microseconds")
     observed_at = observed_at or seen_at
@@ -144,6 +151,10 @@ def add_observation(conn: sqlite3.Connection, facts: dict[str, Any], *, source_t
     alert_key = _alert_identity(url) if private else None
     ids: set[int] = set()
     conflicts: set[int] = set()
+    if target_discovery_id is not None:
+        if not conn.execute("SELECT 1 FROM discovered_jobs WHERE id=?", (target_discovery_id,)).fetchone():
+            raise ValueError("Target discovery does not exist")
+        ids.add(target_discovery_id)
     if canonical_job_id is not None:
         row = conn.execute("SELECT id FROM discovered_jobs WHERE canonical_job_id=?", (canonical_job_id,)).fetchone()
         if row:
@@ -516,6 +527,8 @@ def promote(discovery_id: int) -> dict[str, Any]:
         if not obs:
             raise ServiceError("invalid_state_transition", "Promotion requires an authoritative ATS observation.")
         facts = json.loads(obs["facts_json"])
+        if facts.get("availability") == "closed":
+            raise ServiceError("invalid_state_transition", "Closed postings cannot be promoted for application review.")
         if not all(facts.get(k) for k in ("provider", "external_id", "title", "company", "apply_url")) or not normalize_url(facts.get("apply_url")):
             raise ServiceError("invalid_state_transition", "Posting identity, employer, title and application URL are required.")
         existing = conn.execute("SELECT id FROM jobs WHERE provider=? AND external_id=?", (facts["provider"], facts["external_id"])).fetchone()

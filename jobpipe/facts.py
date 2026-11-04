@@ -154,10 +154,23 @@ def extract_experience_min_years(text: str) -> int | None:
 
 
 def classify_seniority(job: Any, experience_min_years: int | None = None) -> tuple[str, list[str]]:
+    from .experience import extract_experience_requirements
+
     title = (_field(job, "title") or "").lower()
     body = _job_text(job).lower()
     notes: list[str] = []
-    years = experience_min_years if experience_min_years is not None else extract_experience_min_years(body)
+    experience_requirements = [item for item in extract_experience_requirements(body)
+                               if not item.preferred and item.minimum is not None]
+    clear_years = [item.minimum for item in experience_requirements if not item.ambiguous]
+    ambiguous_only = bool(experience_requirements) and not clear_years
+    if clear_years:
+        years = math.ceil(max(clear_years))
+    elif experience_requirements:
+        # Keep an ambiguous lower endpoint for eligibility analysis, but do not
+        # use it to claim a seniority level or award a profile-alignment bonus.
+        years = None
+    else:
+        years = experience_min_years if experience_min_years is not None else extract_experience_min_years(body)
 
     if _has_any(title, list(MANAGER_SIGNS)):
         return "manager", ["title indicates manager-level role"]
@@ -218,6 +231,9 @@ def classify_seniority(job: Any, experience_min_years: int | None = None) -> tup
 
     if "no experience required" in body or "no experience" in body:
         return "entry", ["no experience requested"]
+
+    if ambiguous_only:
+        return "unknown", ["ambiguous experience range does not establish job seniority"]
 
     return "mid", []
 

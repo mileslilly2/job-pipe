@@ -164,7 +164,7 @@ Useful focused checks:
 
 ## Agent interface (v0.3.2)
 
-Job-Pipe exposes twenty-seven typed MCP tools for controlled source refresh and trials,
+Job-Pipe exposes thirty-two typed MCP tools for controlled source refresh, verification and trials,
 canonical search and scoring, evidence-based eligibility, tracking, saving, and
 application preparation. Read-only is the default. Network trials require
 `--enable-source-trials`, ingestion requires `--enable-ingest`, and saving/package
@@ -175,6 +175,10 @@ See [the agent interface guide](docs/AGENT_INTERFACE.md) for installation,
 Codex/Antigravity setup, permissions, schemas, and protocol validation.
 
 ## Discovery index and employment inbox
+
+Direct Greenhouse and Lever discovery links can be checked with the bounded
+`jobpipe discovery verify` commands. Verification evidence and limitations are
+documented in the [Discovery index guide](docs/DISCOVERY_INDEX.md).
 
 Job-Pipe can search a local SQLite FTS5 index of accepted and rejected ATS
 discoveries, with source observations and conservative deduplication. An

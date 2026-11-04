@@ -159,11 +159,22 @@ def init_database(path: Path | None = None) -> None:
         _migrate_jobs(conn)
         _migrate_job_analysis(conn)
         _migrate_source_run_stats(conn)
+        _migrate_discovery_verifications(conn)
         conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_jobs_provider_external_id ON jobs(provider, external_id)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_jobs_review_queue ON jobs(status, fit_score DESC, discovered_at ASC, id ASC)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_jobs_source ON jobs(source_id)")
         from .discovery_index import backfill_canonical
         backfill_canonical(conn)
+
+
+def _migrate_discovery_verifications(conn: sqlite3.Connection) -> None:
+    """Separate verification time from the time an attempt was made."""
+    columns = {row["name"] for row in conn.execute("PRAGMA table_info(discovery_verification_attempts)")}
+    if "verified_at" not in columns:
+        conn.execute("ALTER TABLE discovery_verification_attempts ADD COLUMN verified_at TEXT")
+    conn.execute("""UPDATE discovery_verification_attempts
+        SET verified_at=attempted_at
+        WHERE verified_at IS NULL AND status IN ('verified_active','verified_closed')""")
 
 
 def _migrate_jobs(conn: sqlite3.Connection) -> None:

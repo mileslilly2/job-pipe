@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Optional
 import typer
 from . import db, discovery_index, inbox, services
+from . import verification
 
 discovery_app = typer.Typer(help="Search and maintain the local discovery index.")
 inbox_app = typer.Typer(help="Manage the optional read-only employment inbox.")
@@ -78,6 +79,46 @@ def check() -> None:
 @discovery_app.command("promote")
 def promote(discovery_id: int = typer.Argument(..., min=1), as_json: bool = typer.Option(False, "--json")) -> None:
     _output(_run(discovery_index.promote, discovery_id), as_json)
+
+
+@discovery_app.command("verify")
+def verify(discovery_id: int = typer.Argument(..., min=1), dry_run: bool = typer.Option(False, "--dry-run"),
+           as_json: bool = typer.Option(False, "--json")) -> None:
+    """Resolve and verify one direct supported ATS reference."""
+    _run(services.validate_database)
+    _output(_run(verification.verify_discovery, discovery_id, dry_run=dry_run), as_json)
+
+
+@discovery_app.command("verify-batch")
+def verify_batch(limit: int = typer.Option(20, min=1, max=100), offset: int = typer.Option(0, min=0),
+                 deadline_seconds: int = typer.Option(60, min=1, max=120, help="Total batch deadline in seconds."),
+                 dry_run: bool = typer.Option(False, "--dry-run"), as_json: bool = typer.Option(False, "--json")) -> None:
+    """Verify a stable, bounded page of discoveries."""
+    _run(services.validate_database)
+    _output(_run(verification.batch, limit, offset, dry_run=dry_run, deadline_seconds=deadline_seconds), as_json)
+
+
+@discovery_app.command("verification-status")
+def verification_status(discovery_id: int = typer.Argument(..., min=1),
+                        as_json: bool = typer.Option(False, "--json")) -> None:
+    _run(services.validate_database)
+    _output(_run(verification.status, discovery_id), as_json)
+
+
+@discovery_app.command("verification-evidence")
+def verification_evidence(discovery_id: int = typer.Argument(..., min=1),
+                          as_json: bool = typer.Option(False, "--json")) -> None:
+    _run(services.validate_database)
+    _output(_run(verification.evidence, discovery_id), as_json)
+
+
+@discovery_app.command("verified")
+def verified(limit: int = typer.Option(20, min=1, max=100), offset: int = typer.Option(0, min=0, max=10000),
+             eligibility_status: str = typer.Option("all", "--eligibility-status"),
+             as_json: bool = typer.Option(False, "--json")) -> None:
+    """Show a bounded evidence-backed opportunity review list."""
+    _run(services.validate_database)
+    _output(_run(verification.shortlist, limit, offset, eligibility_status), as_json)
 
 
 @inbox_app.command("connect")

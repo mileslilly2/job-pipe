@@ -1,6 +1,9 @@
+import pytest
+
 from jobpipe.catalog import load_search_profile
-from jobpipe.facts import build_fact_report, classify_seniority, extract_experience_min_years
-from jobpipe.models import ParsedJob
+from jobpipe.facts import build_fact_report, classify_seniority, extract_experience_min_years, extract_job_facts
+from jobpipe.models import ParsedJob, SearchProfile
+from jobpipe.score import score_job_fit_v1
 
 
 def test_experience_extraction_parses_common_phrases() -> None:
@@ -49,3 +52,34 @@ def test_fact_report_flags_experience_mismatch_against_profile() -> None:
     assert any("experience mismatch" in note for note in report.concerns)
     assert any("seniority concern" in note for note in report.concerns)
     assert report.score_adjustment < 0
+
+
+def test_stripe_backend_role_does_not_get_junior_alignment_from_ambiguous_range() -> None:
+    job = {
+        "title": "Backend Engineer, Link",
+        "company": "Stripe",
+        "location": "Remote - United States",
+        "remote": True,
+        "description": (
+            "Requirements: 2–10+ years of industry software engineering experience. "
+            "You will mentor engineers and build backend services."
+        ),
+    }
+    facts = extract_job_facts(job)
+    profile = SearchProfile(name="junior preference", preferred_role_levels=["junior"])
+
+    assert facts.experience_min_years == 2  # retained for eligibility assessment
+    assert facts.seniority == "unknown"
+    score, notes = score_job_fit_v1(job, profile=profile)
+    assert 0 <= score <= 100
+    assert not any("junior" in note.casefold() and ("boost" in note.casefold() or "alignment" in note.casefold())
+                   for note in notes)
+
+
+@pytest.mark.parametrize(("title", "description", "expected"), [
+    ("Junior Backend Engineer", "2–10+ years of experience", "junior"),
+    ("Backend Engineer", "Required qualifications: 3–5 years of experience", "mid"),
+    ("Backend Engineer", "Required qualifications: 2–10+ years of experience", "unknown"),
+])
+def test_seniority_uses_explicit_level_or_unambiguous_experience(title, description, expected) -> None:
+    assert classify_seniority({"title": title, "description": description})[0] == expected

@@ -25,6 +25,7 @@ class CapabilityPolicy:
     enable_inbox_read: bool = False
     enable_inbox_sync: bool = False
     enable_discovery_promotion: bool = False
+    enable_discovery_verification: bool = False
 
     def require(self, capability: str | None) -> None:
         allowed = {"save": self.enable_local_writes, "prepare": self.enable_local_writes,
@@ -32,12 +33,15 @@ class CapabilityPolicy:
                    "read_applicant_profile": self.enable_applicant_profile_read,
                    "propose_applicant_facts": self.enable_applicant_fact_proposals,
                    "read_inbox": self.enable_inbox_read, "sync_inbox": self.enable_inbox_sync,
-                   "promote_discovery": self.enable_discovery_promotion}
+                   "promote_discovery": self.enable_discovery_promotion,
+                   "verify_discovery": self.enable_discovery_verification,
+                   "read_verification": True}
         if capability is not None and not allowed.get(capability, False):
             from .services import ServiceError
             flags = {"trial_sources": "--enable-source-trials", "ingest_sources": "--enable-ingest",
                      "read_applicant_profile": "--enable-applicant-profile-read", "propose_applicant_facts": "--enable-applicant-fact-proposals",
-                     "read_inbox": "--enable-inbox-read", "sync_inbox": "--enable-inbox-sync", "promote_discovery": "--enable-discovery-promotion"}
+                     "read_inbox": "--enable-inbox-read", "sync_inbox": "--enable-inbox-sync", "promote_discovery": "--enable-discovery-promotion",
+                     "verify_discovery": "--enable-discovery-verification"}
             flag = flags.get(capability, "--enable-local-writes")
             raise ServiceError("permission_denied", f"Capability {capability} is disabled. Restart with {flag} to authorize this bounded operation.")
 
@@ -45,7 +49,8 @@ class CapabilityPolicy:
 def create_server(*, enable_local_writes: bool = False, enable_source_trials: bool = False,
                   enable_ingest: bool = False, enable_applicant_profile_read: bool = False,
                   enable_applicant_fact_proposals: bool = False, enable_inbox_read: bool = False,
-                  enable_inbox_sync: bool = False, enable_discovery_promotion: bool = False) -> Any:
+                  enable_inbox_sync: bool = False, enable_discovery_promotion: bool = False,
+                  enable_discovery_verification: bool = False) -> Any:
     """Construct an offline server without opening or initializing a database."""
     from mcp.server import Server
     from mcp.types import CallToolResult, ListToolsResult, TextContent, Tool, ToolAnnotations
@@ -57,7 +62,7 @@ def create_server(*, enable_local_writes: bool = False, enable_source_trials: bo
     from . import discovery_index, inbox
 
     policy = CapabilityPolicy(enable_local_writes, enable_source_trials, enable_ingest, enable_applicant_profile_read, enable_applicant_fact_proposals,
-                              enable_inbox_read, enable_inbox_sync, enable_discovery_promotion)
+                              enable_inbox_read, enable_inbox_sync, enable_discovery_promotion, enable_discovery_verification)
     # Fixed bounded operations, never client-supplied Python, SQL, paths, or commands.
     specs = {
         "ingest_sources": (models.IngestInput, models.IngestStarted, "ingest_sources", "Start one bounded configured-source ingest. Persists canonical jobs and source-run statistics, preserving workflow state. Requires --enable-ingest. Returns a run ID; poll get_discovery_status. Never edits source configuration."),
@@ -87,13 +92,18 @@ def create_server(*, enable_local_writes: bool = False, enable_source_trials: bo
         "get_inbox_sync_status": (models.EmptyInput, index_models.InboxStatus, "inbox_status", "Read sanitized inbox connection and sync status; requires inbox read or sync permission."),
         "list_inbox_events": (index_models.EventInput, models.Page[index_models.InboxEvent], "read_inbox", "Read proposed application events. Events do not change application status."),
         "promote_discovered_job": (index_models.DiscoveryInput, index_models.PromotionResult, "promote_discovery", "Promote an identified authoritative ATS posting to the canonical pipeline. Requires separate promotion and local-write permissions; never submits."),
+        "verify_discovered_job": (index_models.VerificationInput, index_models.VerificationResult, "verify_discovery", "Perform one bounded direct Greenhouse/Lever lookup and persist its evidence. Requires --enable-discovery-verification; private Gmail content is not returned."),
+        "get_verification_status": (index_models.DiscoveryInput, index_models.VerificationResult, "read_verification", "Read persisted verification status and history for one discovery."),
+        "get_verification_evidence": (index_models.DiscoveryInput, index_models.VerificationResult, "read_verification", "Read the bounded evidence history for one discovery."),
+        "evaluate_verified_discovery": (index_models.DiscoveryInput, index_models.VerificationEvaluation, "read_applicant_profile", "Evaluate persisted authoritative evidence with the existing eligibility, fit and readiness services. Requires --enable-applicant-profile-read; private inbox text is excluded."),
+        "search_verified_opportunities": (index_models.VerifiedSearch, index_models.VerifiedSearchResult, "read_applicant_profile", "Search a bounded deterministic review list using existing eligibility, fit and readiness services. Requires --enable-applicant-profile-read; includes blocked diagnostics, never submits."),
     }
 
     async def list_tools(ctx: Any, params: Any) -> Any:
         return ListToolsResult(tools=[Tool(
             name=name, description=description,
             input_schema=input_type.model_json_schema(), output_schema=models.Result[output_type].model_json_schema(),
-            annotations=ToolAnnotations(read_only_hint=capability in {None, "trial_sources", "read_applicant_profile", "read_inbox", "inbox_status"}, destructive_hint=False,
+            annotations=ToolAnnotations(read_only_hint=capability in {None, "trial_sources", "read_applicant_profile", "read_inbox", "inbox_status", "read_verification"}, destructive_hint=False,
                                         idempotent_hint=capability not in {"ingest_sources", "trial_sources", "sync_inbox"},
                                         open_world_hint=capability in {"ingest_sources", "trial_sources", "sync_inbox"}),
         ) for name, (input_type, output_type, capability, description) in specs.items()])
@@ -124,15 +134,21 @@ def create_server(*, enable_local_writes: bool = False, enable_source_trials: bo
                 kwargs = arguments.model_dump()
                 if params.name == "prepare_application":
                     kwargs["require_eligible"] = True
+                from . import verification
                 index_operations = {"search_discovery_index": discovery_index.search, "get_discovered_job": discovery_index.get_discovery,
                                     "get_job_evidence": discovery_index.get_evidence, "sync_job_inbox": inbox.sync,
                                     "get_inbox_sync_status": inbox.status, "list_inbox_events": inbox.events,
-                                    "promote_discovered_job": discovery_index.promote}
+                                    "promote_discovered_job": discovery_index.promote,
+                                    "verify_discovered_job": verification.verify_discovery,
+                                    "get_verification_status": verification.status,
+                                    "get_verification_evidence": verification.evidence,
+                                    "evaluate_verified_discovery": verification.evaluate,
+                                    "search_verified_opportunities": verification.shortlist}
                 operation = index_operations.get(params.name) or getattr(services, params.name)
                 if params.name in {"search_discovery_index", "get_discovered_job", "get_job_evidence"}:
                     configured = services.db.fetch_one("SELECT account_ref FROM inbox_account WHERE id=1") if policy.enable_inbox_read else None
                     kwargs["include_private"] = bool(policy.enable_inbox_read and configured and configured[0])
-                if params.name in {"trial_source", "sync_job_inbox"}:
+                if params.name in {"trial_source", "sync_job_inbox", "verify_discovered_job"}:
                     value = await asyncio.to_thread(operation, **kwargs)
                 else:
                     value = operation(**kwargs)
@@ -186,6 +202,7 @@ def main() -> None:
     parser.add_argument("--enable-inbox-read", action="store_true", help="Authorize reading retained employment inbox evidence.")
     parser.add_argument("--enable-inbox-sync", action="store_true", help="Authorize bounded read-only Gmail synchronization.")
     parser.add_argument("--enable-discovery-promotion", action="store_true", help="Authorize promotion of authoritative ATS discoveries with local writes.")
+    parser.add_argument("--enable-discovery-verification", action="store_true", help="Authorize bounded public Greenhouse/Lever verification and evidence persistence.")
     args = parser.parse_args()
     if not args.workspace.is_dir():
         parser.error("--workspace must name an existing directory")
@@ -197,7 +214,8 @@ def main() -> None:
                                enable_applicant_profile_read=args.enable_applicant_profile_read,
                                enable_applicant_fact_proposals=args.enable_applicant_fact_proposals,
                                enable_inbox_read=args.enable_inbox_read, enable_inbox_sync=args.enable_inbox_sync,
-                               enable_discovery_promotion=args.enable_discovery_promotion)
+                               enable_discovery_promotion=args.enable_discovery_promotion,
+                               enable_discovery_verification=args.enable_discovery_verification)
     except ImportError:
         parser.exit(2, "MCP support is not installed. Install Job-Pipe with `pip install -e '.[agent]'`.\n")
 

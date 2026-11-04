@@ -40,8 +40,20 @@ class FitSummary:
 def extract_job_requirements(job: Any) -> JobRequirements:
     text = _job_text(job)
     lines = [line.strip() for line in text.splitlines() if line.strip()]
-    required_skills = _dedupe(_merge_lists(_find_section_items(lines, 'required') + _skill_hits(text, preferred=False)))
-    preferred_skills = _dedupe(_merge_lists(_find_section_items(lines, 'preferred') + _skill_hits(text, preferred=True)))
+    required_items = _find_section_items(lines, 'required')
+    preferred_items = _find_section_items(lines, 'preferred')
+    has_qualification_sections = any(_section_marker(line) in {'required', 'preferred'} for line in lines)
+    if has_qualification_sections:
+        # Classify skill mentions within their source section. Scanning the whole
+        # description twice made every mentioned skill appear both required and
+        # preferred, which erased an important evidence distinction.
+        required_hits = _skill_hits(' '.join(required_items), preferred=False)
+        preferred_hits = _skill_hits(' '.join(preferred_items), preferred=True)
+    else:
+        required_hits = _skill_hits(text, preferred=False)
+        preferred_hits = []
+    required_skills = _dedupe(_merge_lists(required_items + required_hits))
+    preferred_skills = _dedupe(_merge_lists(preferred_items + preferred_hits))
     responsibilities = _dedupe(_extract_responsibilities(lines, text))
     facts = extract_job_facts(job)
     seniority, seniority_notes = classify_seniority(job, experience_min_years=facts.experience_min_years)
@@ -269,9 +281,13 @@ def _skill_hits(text: str, *, preferred: bool) -> list[str]:
 
 def _section_marker(line: str) -> str:
     lower = line.lower().strip(':#')
+    if lower.endswith('.') and len(lower.split()) > 1:
+        return ''
     cues = {
-        'required': ['requirements', 'required', 'must have', "what you'll need", 'minimum qualifications', 'qualifications'],
+        # Check preferred first: "Preferred Qualifications" contains the
+        # generic word "qualifications" and must not be classified as required.
         'preferred': ['preferred', 'nice to have', 'bonus', 'desired qualifications'],
+        'required': ['requirements', 'required', 'must have', "what you'll need", 'minimum qualifications', 'qualifications'],
         'responsibilities': ['responsibilities', "what you'll do", 'day to day', 'about the role'],
     }
     for marker, phrases in cues.items():

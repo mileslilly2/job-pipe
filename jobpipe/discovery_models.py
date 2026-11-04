@@ -28,6 +28,42 @@ class DiscoveryInput(Input):
     discovery_id: int = Field(gt=0)
 
 
+class VerificationInput(DiscoveryInput):
+    dry_run: bool = False
+
+
+class VerificationResult(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    discovery_id: int
+    status: str = "unverified"
+    candidate_sources: list[dict[str, Any]] = Field(default_factory=list)
+    attempts: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class VerificationEvaluation(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    discovery_id: int
+    verification_status: str
+    ready_for_human_review: bool = False
+    next_action: str
+
+
+class VerifiedSearch(Input):
+    limit: int = Field(default=20, ge=1, le=100)
+    offset: int = Field(default=0, ge=0, le=10000)
+    eligibility_status: Literal["all", "eligible", "ineligible", "needs_review"] = "all"
+
+
+class VerifiedSearchResult(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    items: list[VerificationEvaluation]
+    total: int
+    limit: int
+    offset: int
+    next_offset: int | None
+    diagnostics: dict[str, int]
+
+
 class EvidenceInput(DiscoveryInput, Pagination):
     pass
 

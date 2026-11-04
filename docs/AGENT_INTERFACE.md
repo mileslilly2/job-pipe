@@ -4,7 +4,7 @@ Extraction audit and reprocessing are local inbox CLI operations. They do not
 grant MCP clients Gmail access or an indirect write capability; existing discovery
 permissions and public/private search boundaries continue to apply.
 
-Job-Pipe provides twenty-seven local MCP tools over stdio. An agent discovers tools and
+Job-Pipe provides thirty-two local MCP tools over stdio. An agent discovers tools and
 exchanges structured data without reading Python source, issuing SQL, or parsing
 terminal tables. Job-Pipe supplies tools; it does not run an LLM.
 
@@ -144,6 +144,11 @@ return `items`, `total`, `limit`, `offset`, and nullable `next_offset`.
 | `get_inbox_sync_status` | None | Sanitized connection, cursor, counts and error status |
 | `list_inbox_events` | Optional event type, review status, job ID, dates and pagination | Proposed application events and matching evidence |
 | `promote_discovered_job` | `discovery_id` | Existing or newly linked canonical job ID |
+| `verify_discovered_job` | `discovery_id`, optional `dry_run` | Bounded direct Greenhouse/Lever verification and persisted evidence; requires `--enable-discovery-verification` |
+| `get_verification_status` | `discovery_id` | Latest verification result, staleness and history |
+| `get_verification_evidence` | `discovery_id` | Persisted source and field provenance for verification attempts |
+| `evaluate_verified_discovery` | `discovery_id` | Existing eligibility, canonical fit and application-readiness results; requires applicant-profile read |
+| `search_verified_opportunities` | Bounded pagination and optional eligibility status | Deterministic human-review shortlist with readiness and diagnostic states; requires applicant-profile read |
 
 `prepare_application` additionally accepts `mode`, default `ready_for_submission`.
 Use `draft_preparation` explicitly for needs-review jobs. Its output adds the
@@ -281,7 +286,7 @@ Running/aborted measurements are excluded. CLI history reporting remains availab
 
 ## Permissions and write behavior
 
-All twenty-seven tools remain discoverable in every mode. Default mode rejects
+All thirty-two tools remain discoverable in every mode. Default mode rejects
 network trials, ingestion and local writes with `permission_denied` before
 database/network access, and additionally rejects applicant reads/proposals.
 Section filtering applies to profile values and provenance. Tool arguments
