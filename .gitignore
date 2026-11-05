@@ -1,5 +1,6 @@
 # Local runtime state
 jobpipe.db
+.jobpipe/
 *.db-journal
 data/.discovery.lock
 data/.inbox.lock

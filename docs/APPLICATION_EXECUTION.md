@@ -1,0 +1,46 @@
+# Supervised application execution
+
+Application execution is an opt-in local workflow layered on Job-Pipe's existing canonical job, verification, applicant profile, readiness, package, and tracker services. v0.4.0 supports one narrow browser path: an HTTPS Greenhouse-hosted job form at `boards.greenhouse.io` or `job-boards.greenhouse.io`, with the standard form element `form#application_form`. Other hosts, custom forms, ambiguous labels, and unsupported controls stop for manual completion.
+
+Install the browser extra and Chromium before using the browser commands:
+
+```fish
+pip install -e ".[browser]"
+playwright install chromium
+```
+
+Execution requires a promoted canonical Greenhouse job, a fresh authoritative active verification, an existing application package, and current eligibility/readiness. A session can be created when eligibility or required applicant facts remain unresolved so the form can be inspected; filling stays blocked until existing applicant review resolves those gaps. Job-Pipe never treats missing employer restrictions as evidence of eligibility.
+
+The browser runs visibly. Its persistent Chromium profile lives under `.jobpipe/application-browser/<session-id>` with private directory permissions. It may contain local browser authentication state; it is not copied to the SQLite execution records or diagnostic logs. The profile can recover cookies across restarts, while the form is safely reopened and known answers are re-applied for each operation. CAPTCHA, authentication, unsupported fields, ambiguous answers, and validation errors pause the session for human action. CAPTCHA and anti-bot controls are never bypassed.
+
+The adapter maps a small set of exact standard labels (name, email, phone, location, and contact URLs) from accepted verified applicant facts. Work authorization, sponsorship, legal attestations, demographic disclosures, consent, checkboxes, and radio choices always require an explicit answer in the trusted local CLI. MCP clients can inspect blockers but cannot supply applicant answers or approval. Session answers retain explicit human provenance. Unknown required questions block review until answered. A read-only profile permission is required to return applicant values through MCP.
+
+Application package outputs currently include Markdown. Uploads accept only application-associated `resume.pdf`, `resume.doc`, `resume.docx`, `cover-letter.pdf`, `cover-letter.doc`, or `cover-letter.docx` files placed in that job's package directory. Each file is checked for a supported extension, document signature, symlink/path safety, and SHA-256 fingerprint. The executor does not convert documents or create new applicant claims. If a required upload is unavailable, execution pauses and requests a compatible file.
+
+## CLI workflow
+
+```fish
+jobpipe application-execution start <job-id> --json
+jobpipe application-execution inspect <session-id>
+jobpipe application-execution answer <session-id> --field <field-id>
+jobpipe application-execution fill <session-id> --json
+jobpipe application-execution status <session-id> --json
+jobpipe application-execution review <session-id>
+jobpipe application-execution approve <session-id>
+jobpipe application-execution submit <session-id> --json
+jobpipe application-execution confirmation <session-id> --json
+jobpipe application-execution resume <session-id> --json
+jobpipe application-execution cancel <session-id> --json
+```
+
+`review` opens the visible prepared form and waits while the user inspects it. `approve` presents the snapshot, opens the form for inspection again, then requires the user to type `SUBMIT <company> <fingerprint-prefix>`. The grant lasts five minutes, applies to one session and exact reviewed fingerprint, and is consumed before the submit click. No preparation, inspection, or fill command submits.
+
+An MCP server must be started with `--enable-application-execution` and `--enable-applicant-profile-read` for application reads and filling. Submission additionally requires `--enable-application-submission`. There is no MCP approval tool; an MCP client cannot manufacture human approval. A submission click without affirmative confirmation is `submission_uncertain`. Reconciliation may record confirmation but never clicks Submit again.
+
+Run the local synthetic end-to-end acceptance with:
+
+```fish
+./.venv/bin/python -m pytest tests/test_application_execution.py -q
+```
+
+The acceptance covers the production Playwright adapter with real Chromium inside independent MCP server processes, a local synthetic Greenhouse form served only through exact-request interception, local CLI answers and approval, submission denial without permission, restart recovery, confirmation persistence, and duplicate-submit refusal. Browser fixture mode aborts every request except the exact synthetic Greenhouse URL and is enabled only by the test harness; production CLI and MCP options cannot enable it. No employer request or submission occurs. Any first real submission is a separate supervised exercise chosen and explicitly authorized by the user.

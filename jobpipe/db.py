@@ -141,6 +141,50 @@ SCHEMA += APPLICANT_SCHEMA
 from .discovery_index import DISCOVERY_SCHEMA
 SCHEMA += DISCOVERY_SCHEMA
 
+APPLICATION_EXECUTION_SCHEMA = """
+CREATE TABLE IF NOT EXISTS application_execution_sessions (
+    id TEXT PRIMARY KEY,
+    job_id INTEGER NOT NULL REFERENCES jobs(id),
+    discovery_id INTEGER NOT NULL REFERENCES discovered_jobs(id),
+    verification_status TEXT NOT NULL,
+    applicant_revision INTEGER NOT NULL,
+    package_fingerprint TEXT NOT NULL,
+    target_url TEXT NOT NULL,
+    adapter TEXT NOT NULL,
+    state TEXT NOT NULL CHECK(state IN ('created','inspecting','filling','needs_information','needs_human_intervention','awaiting_review','approved_for_submission','submitting','submission_uncertain','confirmed_submitted','cancelled','failed')),
+    last_action TEXT NOT NULL,
+    form_json TEXT NOT NULL DEFAULT '{}',
+    answers_json TEXT NOT NULL DEFAULT '{}',
+    outstanding_json TEXT NOT NULL DEFAULT '[]',
+    intervention_json TEXT NOT NULL DEFAULT '[]',
+    review_snapshot_json TEXT,
+    review_fingerprint TEXT,
+    confirmation_json TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    confirmed_at TEXT,
+    UNIQUE(job_id, id)
+);
+CREATE INDEX IF NOT EXISTS idx_execution_sessions_job ON application_execution_sessions(job_id, created_at DESC);
+CREATE TABLE IF NOT EXISTS application_execution_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id TEXT NOT NULL REFERENCES application_execution_sessions(id),
+    event_type TEXT NOT NULL,
+    state TEXT NOT NULL,
+    detail_json TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS application_submission_grants (
+    id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL REFERENCES application_execution_sessions(id),
+    review_fingerprint TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    consumed_at TEXT,
+    created_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_execution_one_live_grant ON application_submission_grants(session_id) WHERE consumed_at IS NULL;
+"""
+
 
 def connect(path: Path | None = None, *, mode: str = "rwc") -> sqlite3.Connection:
     actual = path or db_path()
@@ -156,6 +200,7 @@ def connect(path: Path | None = None, *, mode: str = "rwc") -> sqlite3.Connectio
 def init_database(path: Path | None = None) -> None:
     with connect(path) as conn:
         conn.executescript("BEGIN IMMEDIATE;\n" + SCHEMA)
+        conn.executescript(APPLICATION_EXECUTION_SCHEMA)
         _migrate_jobs(conn)
         _migrate_job_analysis(conn)
         _migrate_source_run_stats(conn)

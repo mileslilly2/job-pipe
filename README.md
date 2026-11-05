@@ -94,6 +94,8 @@ jobpipe export
 - `jobpipe save <job-id>` marks a job as worth keeping.
 - `jobpipe package <job-id>` writes `job.md`, `fit.md`, `resume-tailored.md`, `cover-note.md`, and `apply.md` into the job-specific bundle directory.
 - `jobpipe apply-flow <job-id>` opens the apply URL, shows the generated files, and asks for manual confirmation before marking the job applied.
+- `jobpipe application-execution --help` shows the supervised Greenhouse workflow, which keeps submission behind a separate, snapshot-bound human approval.
+- Install `pip install -e ".[browser]"` and `playwright install chromium` to use browser execution. See [docs/APPLICATION_EXECUTION.md](docs/APPLICATION_EXECUTION.md) for supported forms and the synthetic acceptance flow.
 
 ### 5. Track outcomes
 

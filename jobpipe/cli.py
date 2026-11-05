@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections import Counter
+import json
 from pathlib import Path
 
 import typer
@@ -60,6 +61,8 @@ app.add_typer(applicant_app, name="applicant")
 from .discovery_cli import discovery_app, inbox_app
 app.add_typer(discovery_app, name="discovery")
 app.add_typer(inbox_app, name="inbox")
+execution_app = typer.Typer(help="Supervised, human-reviewed application execution.")
+app.add_typer(execution_app, name="application-execution")
 
 @app.command("classification-audit")
 def classification_audit(sample: Path = typer.Option(Path("diagnostics/false_negative_review.md"), "--sample"), gold: Path = typer.Option(Path("tests/fixtures/classification_gold.yaml"), "--gold"), output: Path = typer.Option(Path("diagnostics/classification_audit.json"), "--output")) -> None:
@@ -810,6 +813,143 @@ def package(job_id: int, reason: str | None = typer.Option(None), note: str | No
 def apply_flow(job_id: int, reason: str | None = typer.Option(None), note: str | None = typer.Option(None)) -> None:
     _ensure_workspace()
     _apply_flow_session(job_id, reason, note)
+
+
+def _execution_call(operation, *args, **kwargs):
+    from . import application_execution
+    _ensure_workspace()
+    try:
+        value = operation(*args, **kwargs)
+    except (ValueError, OSError) as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    return value
+
+
+def _execution_output(value, as_json: bool) -> None:
+    if as_json:
+        typer.echo(json.dumps(value, ensure_ascii=False, indent=2))
+    else:
+        console.print_json(json.dumps(value, ensure_ascii=False))
+
+
+def _execution_pause_if_needed(value):
+    if value.get("state") != "needs_human_intervention":
+        return value
+    typer.echo(json.dumps(value.get("intervention") or [], ensure_ascii=False, indent=2))
+    typer.echo("Complete the requested step in the visible browser, then return here.")
+    try:
+        input("Press Enter to resume inspection: ")
+    except (EOFError, KeyboardInterrupt):
+        return value
+    from . import application_execution
+    return _execution_call(application_execution.resume, value["id"])
+
+
+@execution_app.command("start")
+def execution_start(job_id: int = typer.Argument(..., min=1), as_json: bool = typer.Option(False, "--json")) -> None:
+    from . import application_execution
+    _execution_output(_execution_call(application_execution.create_session, job_id), as_json)
+
+
+@execution_app.command("inspect")
+def execution_inspect(session_id: str, as_json: bool = typer.Option(False, "--json")) -> None:
+    from . import application_execution
+    value = _execution_call(application_execution.inspect_form, session_id)
+    if not as_json:
+        value = _execution_pause_if_needed(value)
+    _execution_output(value, as_json)
+
+
+@execution_app.command("fill")
+def execution_fill(session_id: str, as_json: bool = typer.Option(False, "--json")) -> None:
+    from . import application_execution
+    value = _execution_call(application_execution.fill_form, session_id)
+    if not as_json:
+        value = _execution_pause_if_needed(value)
+    _execution_output(value, as_json)
+
+
+@execution_app.command("status")
+def execution_status(session_id: str, as_json: bool = typer.Option(False, "--json")) -> None:
+    from . import application_execution
+    _execution_output(_execution_call(application_execution.get_status, session_id), as_json)
+
+
+@execution_app.command("review")
+def execution_review(session_id: str, as_json: bool = typer.Option(False, "--json")) -> None:
+    from . import application_execution
+    _execution_output(_execution_call(application_execution.review, session_id, show_browser=not as_json), as_json)
+
+
+@execution_app.command("answer")
+def execution_answer(session_id: str, field: list[str] = typer.Option(..., "--field", help="Inspected field ID; repeat for multiple answers. Values are entered interactively."),
+                     as_json: bool = typer.Option(False, "--json")) -> None:
+    from . import application_execution
+    status = _execution_call(application_execution.get_status, session_id)
+    fields = {item.get("id"): item for item in (status.get("form") or {}).get("fields", [])}
+    answers = {}
+    for key in field:
+        if not key or key in answers:
+            raise typer.BadParameter("Field IDs must be nonempty and unique")
+        item = fields.get(key)
+        if not item:
+            raise typer.BadParameter(f"Field {key!r} is not present in the inspected form")
+        if item.get("type") == "checkbox":
+            choice = input(f"{item.get('label', key)} [yes/no]: ").strip().casefold()
+            if choice not in {"yes", "no"}:
+                raise typer.BadParameter("Enter yes or no for a checkbox choice")
+            answers[key] = choice == "yes"
+        elif item.get("type") in {"radio", "select-one"}:
+            typer.echo(f"Choices: {[option.get('label') or option.get('value') for option in item.get('options', [])]}")
+            answers[key] = input(f"Enter explicit choice for {key}: ")
+        else:
+            answers[key] = input(f"Enter applicant answer for {key}: ")
+    _execution_output(_execution_call(application_execution.answer_questions, session_id, answers), as_json)
+
+
+@execution_app.command("approve")
+def execution_approve(session_id: str) -> None:
+    from . import application_execution
+    review = _execution_call(application_execution.review, session_id, show_browser=True)
+    typer.echo(json.dumps(review["snapshot"], ensure_ascii=False, indent=2))
+    fingerprint = review["fingerprint"]
+    company = str(review["snapshot"].get("company") or "").strip()
+    phrase = f"SUBMIT {company} {fingerprint[:12]}"
+    typer.echo("This approval authorizes one submission of this exact application for five minutes.")
+    typer.echo(f"Type exactly: {phrase}")
+    try:
+        response = input("> ")
+    except (EOFError, KeyboardInterrupt):
+        raise typer.Exit(1)
+    grant = _execution_call(application_execution.issue_submission_grant, session_id, fingerprint, response)
+    _execution_output(grant, True)
+
+
+@execution_app.command("submit")
+def execution_submit(session_id: str, as_json: bool = typer.Option(False, "--json")) -> None:
+    from . import application_execution
+    _execution_output(_execution_call(application_execution.submit, session_id), as_json)
+
+
+@execution_app.command("confirmation")
+def execution_confirmation(session_id: str, as_json: bool = typer.Option(False, "--json")) -> None:
+    from . import application_execution
+    _execution_output(_execution_call(application_execution.inspect_confirmation, session_id), as_json)
+
+
+@execution_app.command("resume")
+def execution_resume(session_id: str, as_json: bool = typer.Option(False, "--json")) -> None:
+    from . import application_execution
+    value = _execution_call(application_execution.resume, session_id)
+    if not as_json:
+        value = _execution_pause_if_needed(value)
+    _execution_output(value, as_json)
+
+
+@execution_app.command("cancel")
+def execution_cancel(session_id: str, as_json: bool = typer.Option(False, "--json")) -> None:
+    from . import application_execution
+    _execution_output(_execution_call(application_execution.cancel, session_id), as_json)
 
 
 @app.command("review")
