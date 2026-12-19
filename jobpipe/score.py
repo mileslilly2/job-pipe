@@ -1,3 +1,5 @@
+"""Explainable job-fit scoring, risk analysis, and goal-specific modifiers."""
+
 from __future__ import annotations
 
 import re
@@ -5,7 +7,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from .facts import build_fact_report, classify_role_family as _classify_role_family, extract_job_facts
-from .knowledge import build_knowledge_report, require_goal
+from .knowledge import KnowledgeCatalog, build_knowledge_report, require_goal
 from .models import CandidateProfile, ParsedJob, RolePack, SearchProfile
 
 
@@ -159,7 +161,15 @@ def score_quality(job: ParsedJob, role_type: str, seniority: str) -> tuple[int, 
     return max(0, min(score, 100)), notes
 
 
-def score_job_fit_v1(job: Any, learned_weights: dict[str, Any] | None = None, profile: SearchProfile | None = None) -> tuple[int, list[str]]:
+def score_job_fit_v1(job: Any, learned_weights: dict[str, Any] | None = None, profile: SearchProfile | None = None,
+                     *, catalog: KnowledgeCatalog | None = None) -> tuple[int, list[str]]:
+    """Return the deterministic 0–100 fit score and its human-readable reasons.
+
+    Role-family modifiers are goal-specific; secondary-family contributions
+    are reduced and capped so incidental classifications cannot dominate the
+    primary role. ``learned_weights`` remains accepted for API compatibility.
+    """
+    # Step 1: Derive stable job text, remote status, and primary/secondary role evidence.
     text = " ".join(
         str(value or "")
         for value in [
@@ -187,8 +197,9 @@ def score_job_fit_v1(job: Any, learned_weights: dict[str, Any] | None = None, pr
         str(value) for value in job.get("secondary_role_families", ())
         if str(value) != primary_role
     ) if isinstance(job, dict) else ()
+    # Step 2: Apply the active goal to the primary role, then cap reduced secondary effects.
     if profile is not None and profile.active_goal and primary_role:
-        modifiers = require_goal(profile.active_goal).role_family_modifiers
+        modifiers = require_goal(profile.active_goal, catalog=catalog).role_family_modifiers
         primary_modifier = int(modifiers.get(primary_role, 0))
         score += primary_modifier
         notes.append(f"{primary_modifier:+d} primary role goal modifier: {primary_role}")
@@ -203,7 +214,7 @@ def score_job_fit_v1(job: Any, learned_weights: dict[str, Any] | None = None, pr
             notes.append(f"secondary role goal cap: {secondary_modifier:+d}")
 
 
-    knowledge_report = build_knowledge_report(job, profile=profile)
+    knowledge_report = build_knowledge_report(job, profile=profile, catalog=catalog)
     if knowledge_report.goal_notes:
         notes.append(f"goal: {knowledge_report.goal_label}")
         notes.extend(knowledge_report.goal_notes)

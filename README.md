@@ -196,3 +196,15 @@ Use `jobpipe inbox extraction-audit --json` to inspect extraction quality and
 `jobpipe inbox reprocess --dry-run --limit 50 --json` to preview bounded
 corrections. See [inbox ingestion](docs/INBOX_INGESTION.md) for backup, Gmail
 refetch, privacy, and recovery details before applying corrections.
+
+## Agent-native workflows
+
+Job-Pipe provides persistent, agent-independent shortlist-first search, selection, application preparation and review through MCP and `jobpipe workflow`. See the [agent workflow integration guide](docs/agent-workflows.md) for permissions, resumption, trusted local submission approval, limits and a synthetic Chromium demonstration.
+
+## Next application batch
+
+`jobpipe shortlist --view next` ranks the discovery index with current preferences
+and the canonical scorer. Use `review`, `followups`, or `all` for uncertainty,
+prior applications, and retained leads. Manual application links rank independently
+of browser support. See [refresh commands, link reports, and the disposable batch
+example](docs/NEXT_BATCH.md).

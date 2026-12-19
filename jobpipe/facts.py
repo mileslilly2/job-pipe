@@ -1,3 +1,5 @@
+"""Deterministic extraction and reconciliation of job and applicant facts."""
+
 from __future__ import annotations
 
 import re
@@ -31,7 +33,7 @@ POSITIVE_ROLE_FAMILY_RULES: list[tuple[str, tuple[str, ...]]] = [
     ("frontend_engineer", ("frontend engineer", "front-end engineer", "frontend developer", "front-end developer", "ui engineer", "ui developer", "web engineer", "react", "next.js", "javascript", "typescript")),
     ("junior_software_engineer", ("junior software engineer", "software engineer i", "software engineer 1", "entry level software engineer", "associate software engineer", "junior developer", "new grad software engineer")),
     ("software_engineer", ("software engineer", "software developer", "full stack engineer", "application engineer", "application developer")),
-    ("backend_api", ("backend engineer", "backend developer", "backend", "api", "microservices", "services", "platform engineer")),
+    ("backend_api", ("backend engineer", "backend developer", "backend", "api", "microservices", "backend services", "platform engineer")),
 ]
 
 JOB_SKILL_ALIASES: list[tuple[str, tuple[str, ...]]] = [
@@ -98,7 +100,7 @@ EXPERIENCE_PATTERNS: list[re.Pattern[str]] = [
 
 INTERN_SIGNS = ("internship", "intern", "co-op", "coop", "student")
 APPRENTICE_SIGNS = ("apprentice", "apprenticeship", "trainee")
-ENTRY_SIGNS = ("entry level", "entry-level", "level i", "level 1", "tier i", "tier 1", "analyst i", "specialist i", "associate", "new grad")
+ENTRY_SIGNS = ("entry level", "entry-level", "level i", "level 1", "tier i", "tier 1", "analyst i", "specialist i", "new grad")
 JUNIOR_SIGNS = ("junior", "jr.", "jr ", "junior-", "junior ")
 SENIOR_SIGNS = ("senior", "sr.", " sr ")
 STAFF_SIGNS = ("staff engineer", "staff software engineer", "staff ")
@@ -109,6 +111,13 @@ PREFERRED_SECTION_CUES = ("preferred", "nice to have", "bonus", "pluses", "desir
 SUPPORT_ROLE_FAMILIES = {"help_desk", "customer_support", "it_support"}
 FRONTEND_ROLE_FAMILIES = {"frontend_engineer"}
 UNCLEAR_LOCATION_TERMS = ("unknown", "tbd", "anywhere", "worldwide", "nationwide", "united states", "usa", "us")
+ARCHITECT_TITLE = re.compile(r"\b(?:technical|solutions|software|professional services)?\s*architect\b", re.I)
+ARCHITECT_DEVELOPMENT_DUTY = re.compile(
+    r"\b(?:writ(?:e|ing)|implement\w*|build\w*|develop\w*|maintain\w*|debug\w*|test\w*)\b[^.;\n]{0,100}"
+    r"\b(?:production code|code|software|applications?|features|modules?|automation assets)\b", re.I)
+ASSOCIATE_DEVELOPMENT_TITLE = re.compile(
+    r"\bassociate\s+(?:(?:software|backend|front[ -]end|full[ -]stack|application|python)\s+)?"
+    r"(?:engineer|developer)\b", re.I)
 
 
 def classify_role_family(job: Any) -> tuple[str, list[str], str | None]:
@@ -123,6 +132,15 @@ def classify_role_family(job: Any) -> tuple[str, list[str], str | None]:
             if family == "technical_operations" and not _has_programming_signals(text):
                 return "unknown", [], "technical operations signals ignored: not programming-heavy"
             return family, matched, None
+    # Architect titles are a separate occupation signal. A list of tools or
+    # technology references is insufficient to recast them as software roles.
+    if ARCHITECT_TITLE.search(title):
+        duties = [m.group(0).strip() for m in ARCHITECT_DEVELOPMENT_DUTY.finditer(text)]
+        if duties:
+            return "software_engineer", [
+                f"architect title with explicit software-development duty: {duty}" for duty in duties[:3]
+            ], None
+        return "unknown", [f"title identifies an architect role without explicit software-development duties: {title.strip()}"], None
     for family, phrases in NEGATIVE_ROLE_FAMILY_RULES:
         matched = [phrase for phrase in phrases if _has_phrase(title, phrase)]
         if matched:
@@ -172,62 +190,75 @@ def classify_seniority(job: Any, experience_min_years: int | None = None) -> tup
     else:
         years = experience_min_years if experience_min_years is not None else extract_experience_min_years(body)
 
+    years_level = None
+    if years is not None:
+        years_level = ("entry" if years <= 0 else "junior" if years <= 2 else
+                       "mid" if years <= 4 else "senior" if years <= 7 else
+                       "staff" if years <= 9 else "principal")
+
+    def reconcile_explicit(level: str, evidence: str) -> tuple[str, list[str]]:
+        """Prefer explicit seniority evidence while retaining conflicting signals."""
+        early_levels = {"entry", "junior", "apprenticeship", "internship"}
+        senior_levels = {"senior", "staff", "principal"}
+        contradiction = bool(years_level and (
+            level in early_levels and years_level in {"mid", "senior", "staff", "principal"}
+            or level in senior_levels and years_level in {"entry", "junior"}
+        ))
+        if contradiction:
+            required = next((item.evidence for item in experience_requirements if not item.ambiguous), None)
+            if required:
+                return "unknown", [evidence, f"conflicting mandatory experience evidence: {required}"]
+        return level, [evidence]
+
+    explicit_title: tuple[str, str] | None = None
     if _has_any(title, list(MANAGER_SIGNS)):
-        return "manager", ["title indicates manager-level role"]
-    if _has_any(title, list(PRINCIPAL_SIGNS)):
-        return "principal", ["title indicates principal-level role"]
-    if _has_any(title, list(STAFF_SIGNS)):
-        return "staff", ["title indicates staff-level role"]
-    if _has_any(title, list(SENIOR_SIGNS)):
-        return "senior", ["title indicates senior-level role"]
-    if _has_any(title, list(JUNIOR_SIGNS)):
-        return "junior", ["title indicates junior-level role"]
-    if _has_any(title, list(ENTRY_SIGNS)):
-        return "entry", ["title indicates entry-level role"]
-    if _has_any(title, list(APPRENTICE_SIGNS)):
-        return "apprenticeship", ["title indicates apprenticeship-level role"]
-    if _has_any(title, list(INTERN_SIGNS)):
-        return "internship", ["title indicates internship-level role"]
+        explicit_title = ("manager", "title indicates manager-level role")
+    elif _has_any(title, list(PRINCIPAL_SIGNS)):
+        explicit_title = ("principal", "title indicates principal-level role")
+    elif _has_any(title, list(STAFF_SIGNS)):
+        explicit_title = ("staff", "title indicates staff-level role")
+    elif _has_any(title, list(SENIOR_SIGNS)):
+        explicit_title = ("senior", "title indicates senior-level role")
+    elif _has_any(title, list(JUNIOR_SIGNS)):
+        explicit_title = ("junior", "title indicates junior-level role")
+    elif _has_any(title, list(ENTRY_SIGNS)) or ASSOCIATE_DEVELOPMENT_TITLE.search(title):
+        explicit_title = ("entry", "title indicates entry-level role")
+    elif _has_any(title, list(APPRENTICE_SIGNS)):
+        explicit_title = ("apprenticeship", "title indicates apprenticeship-level role")
+    elif _has_any(title, list(INTERN_SIGNS)):
+        explicit_title = ("internship", "title indicates internship-level role")
+    if explicit_title:
+        return reconcile_explicit(*explicit_title)
 
     # Only explicit role-scope clauses can supply description seniority. Company
     # biographies, benefits and internship programs do not describe this role.
     body = " ".join(part for part in re.split(r"[\n.!?;]", body)
                     if re.search(r"(?:this (?:role|position) (?:is|requires)|you (?:will|must)|we (?:seek|require)|experience required)", part))
+    explicit_scope: tuple[str, str] | None = None
     if _has_any(body, list(MANAGER_SIGNS)):
-        return "manager", ["description indicates manager-level scope"]
-    if _has_any(body, list(PRINCIPAL_SIGNS)):
-        return "principal", ["description indicates principal-level scope"]
-    if _has_any(body, list(STAFF_SIGNS)):
-        return "staff", ["description indicates staff-level scope"]
-    if _has_any(body, list(SENIOR_SIGNS)):
-        return "senior", ["description indicates senior-level scope"]
-    if _has_any(body, list(JUNIOR_SIGNS)):
-        return "junior", ["description indicates junior-level scope"]
-    if _has_any(body, list(ENTRY_SIGNS)):
-        return "entry", ["description indicates entry-level scope"]
-    if _has_any(body, list(APPRENTICE_SIGNS)):
-        return "apprenticeship", ["description indicates apprenticeship-level scope"]
+        explicit_scope = ("manager", "description indicates manager-level scope")
+    elif _has_any(body, list(PRINCIPAL_SIGNS)):
+        explicit_scope = ("principal", "description indicates principal-level scope")
+    elif _has_any(body, list(STAFF_SIGNS)):
+        explicit_scope = ("staff", "description indicates staff-level scope")
+    elif _has_any(body, list(SENIOR_SIGNS)):
+        explicit_scope = ("senior", "description indicates senior-level scope")
+    elif _has_any(body, list(JUNIOR_SIGNS)):
+        explicit_scope = ("junior", "description indicates junior-level scope")
+    elif _has_any(body, list(ENTRY_SIGNS)):
+        explicit_scope = ("entry", "description indicates entry-level scope")
+    elif _has_any(body, list(APPRENTICE_SIGNS)):
+        explicit_scope = ("apprenticeship", "description indicates apprenticeship-level scope")
     if re.search(r"(?:this (?:role|position) is an? internship|we (?:seek|require) an? intern)\b", body):
-        return "internship", ["description indicates internship-level scope"]
+        explicit_scope = ("internship", "description indicates internship-level scope")
+    if explicit_scope:
+        return reconcile_explicit(*explicit_scope)
 
     if years is not None:
-        if years <= 0:
-            notes.append("experience signal: no experience required")
-            return "entry", notes
-        if years <= 2:
-            notes.append(f"experience signal: {years}+ years")
-            return "junior", notes
-        if years <= 4:
-            notes.append(f"experience signal: {years}+ years")
-            return "mid", notes
-        if years <= 7:
-            notes.append(f"experience signal: {years}+ years")
-            return "senior", notes
-        if years <= 9:
-            notes.append(f"experience signal: {years}+ years")
-            return "staff", notes
-        notes.append(f"experience signal: {years}+ years")
-        return "principal", notes
+        level = years_level or "unknown"
+        requirement = next((item.evidence for item in experience_requirements if not item.ambiguous), None)
+        notes.append(f"required experience evidence: {requirement}" if requirement else f"experience signal: {years}+ years")
+        return level, notes
 
     if "no experience required" in body or "no experience" in body:
         return "entry", ["no experience requested"]
@@ -235,7 +266,7 @@ def classify_seniority(job: Any, experience_min_years: int | None = None) -> tup
     if ambiguous_only:
         return "unknown", ["ambiguous experience range does not establish job seniority"]
 
-    return "mid", []
+    return "unknown", ["no explicit seniority or required experience evidence"]
 
 
 def extract_job_facts(job: Any) -> JobFacts:

@@ -117,6 +117,7 @@ class DiscoveryJob(BaseModel):
     eligibility: dict[str, Any] | None = None
     sources: list[str]
     field_provenance: dict[str, str]
+    missing_fields: list[str] = Field(default_factory=list)
 
 
 class Observation(BaseModel):
@@ -143,6 +144,7 @@ class EvidencePage(BaseModel):
     possible_duplicates_truncated: bool
     conflicts: list[dict[str, Any]]
     conflicts_truncated: bool
+    link_reports: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class InboxEvent(BaseModel):

@@ -66,7 +66,7 @@ def create_server(*, enable_local_writes: bool = False, enable_source_trials: bo
     from . import applicant_models as applicant
     from . import discovery_models as index_models
     from . import discovery_index, inbox
-    from . import execution_models
+    from . import execution_models, workflow_models, workflow_runs
 
     policy = CapabilityPolicy(enable_local_writes=enable_local_writes, enable_source_trials=enable_source_trials,
                               enable_ingest=enable_ingest, enable_applicant_profile_read=enable_applicant_profile_read,
@@ -120,17 +120,30 @@ def create_server(*, enable_local_writes: bool = False, enable_source_trials: bo
         "search_verified_opportunities": (index_models.VerifiedSearch, index_models.VerifiedSearchResult, "read_applicant_profile", "Search a bounded deterministic review list using existing eligibility, fit and readiness services. Requires --enable-applicant-profile-read; includes blocked diagnostics, never submits."),
     }
 
+    workflow_specs = {
+        "search_opportunities": (workflow_models.SearchInput, execution_models.ExecutionOutput, "save", "Start an idempotent bounded shortlist-first search. Job-Pipe discovers, verifies, evaluates and ranks; returns a persistent run ID. Poll get_search_results; resume interrupted work. Never prepares or submits."),
+        "get_search_results": (workflow_models.RunInput, execution_models.ExecutionOutput, "read_applicant_profile", "Retrieve the persisted ranked shortlist and explicit uncertainty/limit diagnostics."),
+        "select_opportunities": (workflow_models.SelectionInput, execution_models.ExecutionOutput, "save", "Record the human's final opportunity selection by run and stable discovery IDs. Authorizes preparation only; never submission."),
+        "prepare_selected_applications": (workflow_models.RunInput, execution_models.ExecutionOutput, "save", "Prepare selected applications using existing packages and executor. Returns promptly; poll the persistent review queue. Never grants approval or submits."),
+        "get_review_queue": (workflow_models.RunInput, execution_models.ExecutionOutput, "read_applicant_profile", "Read prepared contents, answer provenance, documents, blockers and execution states without launching browsers or altering approvals."),
+        "get_workflow_status": (workflow_models.StatusInput, execution_models.ExecutionOutput, "read_applicant_profile", "Inspect durable workflow progress/history or list recent runs for a replacement client."),
+        "resume_workflow": (workflow_models.RunInput, execution_models.ExecutionOutput, "save", "Resume interrupted search or selected preparation within original limits. Never resumes submission clicks; uncertain submissions require reconciliation."),
+        "submit_authorized_applications": (workflow_models.SubmitInput, execution_models.ExecutionOutput, "application_submission", "Submit specific selected sessions only after trusted local, fingerprint-bound single-use approval. Separate submission capability required; never issues approval."),
+    }
+    specs.update(workflow_specs)
+
     async def list_tools(ctx: Any, params: Any) -> Any:
         visible_specs = {name: spec for name, spec in specs.items()
-                         if not name.startswith("application_execution_")
+                         if (name != "submit_authorized_applications" or (policy.enable_application_execution and policy.enable_application_submission))
+                         and (not name.startswith("application_execution_")
                          or (policy.enable_application_execution and not name.endswith(("_submit", "_inspect_confirmation")))
-                         or (policy.enable_application_execution and policy.enable_application_submission and name.endswith(("_submit", "_inspect_confirmation")))}
+                         or (policy.enable_application_execution and policy.enable_application_submission and name.endswith(("_submit", "_inspect_confirmation"))))}
         return ListToolsResult(tools=[Tool(
             name=name, description=description,
             input_schema=input_type.model_json_schema(), output_schema=models.Result[output_type].model_json_schema(),
             annotations=ToolAnnotations(read_only_hint=capability in {None, "trial_sources", "read_applicant_profile", "read_inbox", "inbox_status", "read_verification"}, destructive_hint=False,
                                         idempotent_hint=capability not in {"ingest_sources", "trial_sources", "sync_inbox"},
-                                        open_world_hint=capability in {"ingest_sources", "trial_sources", "sync_inbox"}),
+                                        open_world_hint=name in {"search_opportunities", "prepare_selected_applications", "resume_workflow", "submit_authorized_applications"} or capability in {"ingest_sources", "trial_sources", "sync_inbox"}),
         ) for name, (input_type, output_type, capability, description) in visible_specs.items()])
 
     async def call_tool(ctx: Any, params: Any) -> Any:
@@ -157,8 +170,50 @@ def create_server(*, enable_local_writes: bool = False, enable_source_trials: bo
                 policy.require("read_applicant_profile")
             if params.name not in {"get_active_goal", "trial_source"}:
                 services.validate_database()
+            redact_verification = False
+            if params.name in {"verify_discovered_job", "get_verification_status", "get_verification_evidence"}:
+                account = services.db.fetch_one("SELECT account_ref FROM inbox_account WHERE id=1") if policy.enable_inbox_read else None
+                inbox_authorized = bool(account and account[0])
+                public = services.db.fetch_one("SELECT 1 FROM discovery_public WHERE discovery_id=?", (arguments.discovery_id,))
+                private = services.db.fetch_one("SELECT 1 FROM job_observations WHERE discovery_id=? AND private=1 LIMIT 1", (arguments.discovery_id,))
+                private_redirect = services.db.fetch_one("SELECT 1 FROM discovery_redirects WHERE old_id=? AND private=1", (arguments.discovery_id,))
+                verified_public = services.db.fetch_one("SELECT 1 FROM job_observations WHERE discovery_id=? AND source_type='authoritative_verification' AND private=0 AND authoritative=1 LIMIT 1", (arguments.discovery_id,))
+                if private_redirect or (private and (not public or (params.name != "verify_discovered_job" and not verified_public))):
+                    policy.require("read_inbox")
+                    if not inbox_authorized:
+                        raise services.ServiceError("permission_denied", "A configured inbox is required for private discovery.")
+                redact_verification = bool(private and verified_public and not inbox_authorized and params.name in {"get_verification_status", "get_verification_evidence"})
+            if params.name in workflow_specs:
+                policy.require("read_applicant_profile")
+                if params.name == "search_opportunities":
+                    inbox_run = arguments.include_inbox
+                else:
+                    run_id = getattr(arguments, "run_id", None)
+                    inbox_run = bool(run_id and workflow_runs._run(run_id)[0].get("include_inbox"))
+                if inbox_run:
+                    policy.require("read_inbox")
+                    account = services.db.fetch_one("SELECT account_ref FROM inbox_account WHERE id=1")
+                    if not account or not account[0]:
+                        raise services.ServiceError("permission_denied", "A configured inbox is required for inbox discovery.")
+                if params.name == "search_opportunities" or params.name in {"prepare_selected_applications", "resume_workflow"}:
+                    policy.require("verify_discovery")
+                if params.name == "search_opportunities" and arguments.refresh_sources:
+                    policy.require("ingest_sources")
+                if params.name in {"prepare_selected_applications", "resume_workflow"}:
+                    needs_preparation = params.name == "prepare_selected_applications" or workflow_runs._run(arguments.run_id)[1]["selection_recorded"]
+                    if needs_preparation:
+                        policy.require("promote_discovery")
+                        policy.require("application_execution")
+                    elif params.name == "resume_workflow" and workflow_runs._run(arguments.run_id)[0]["refresh_sources"]:
+                        policy.require("ingest_sources")
+                if params.name == "submit_authorized_applications":
+                    policy.require("application_execution")
+                    policy.require("save")
             try:
                 kwargs = arguments.model_dump()
+                if params.name == "verify_discovered_job":
+                    account = services.db.fetch_one("SELECT account_ref FROM inbox_account WHERE id=1") if policy.enable_inbox_read else None
+                    kwargs["include_private"] = bool(account and account[0])
                 if params.name == "prepare_application":
                     kwargs["require_eligible"] = True
                 from . import verification
@@ -184,14 +239,20 @@ def create_server(*, enable_local_writes: bool = False, enable_source_trials: bo
                     "application_execution_cancel": application_execution.cancel,
                 }
                 index_operations.update(execution_operations)
+                index_operations.update({name: getattr(workflow_runs, name) for name in workflow_specs})
                 operation = index_operations.get(params.name) or getattr(services, params.name)
                 if params.name in {"search_discovery_index", "get_discovered_job", "get_job_evidence"}:
                     configured = services.db.fetch_one("SELECT account_ref FROM inbox_account WHERE id=1") if policy.enable_inbox_read else None
                     kwargs["include_private"] = bool(policy.enable_inbox_read and configured and configured[0])
-                if params.name in {"trial_source", "sync_job_inbox", "verify_discovered_job"} or params.name.startswith("application_execution_"):
+                if params.name in workflow_specs or params.name in {"trial_source", "sync_job_inbox", "verify_discovered_job"} or params.name.startswith("application_execution_"):
                     value = await asyncio.to_thread(operation, **kwargs)
                 else:
                     value = operation(**kwargs)
+                if redact_verification:
+                    safe_keys = {"discovery_id", "status", "verified_at", "stale", "stale_after", "last_attempted_at", "verified_status", "verified_stale_after"}
+                    value = {k: v for k, v in value.items() if k in safe_keys or k == "attempts"}
+                    value["attempts"] = [{k: item[k] for k in ("status", "attempted_at", "verified_at", "error_code") if k in item}
+                                         for item in value.get("attempts", [])]
             except (FileNotFoundError, ValueError, YAMLError) as exc:
                 if isinstance(exc, services.ServiceError):
                     raise

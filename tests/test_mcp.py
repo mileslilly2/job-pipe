@@ -37,7 +37,8 @@ from jobpipe.utils import package_dir
 JOB_TOOLS = {"search_jobs", "get_job", "get_fit_breakdown", "list_applications", "get_source_yield",
          "get_active_goal", "get_followups", "save_job", "prepare_application", "ingest_sources",
          "trial_source", "get_discovery_status", "get_job_eligibility", "search_eligible_jobs"}
-TOOLS = JOB_TOOLS | {"get_applicant_profile", "get_applicant_readiness", "get_application_readiness", "get_readiness_questions", "propose_applicant_facts", "get_application_answer"}
+WORKFLOW_TOOLS = {"search_opportunities", "get_search_results", "select_opportunities", "prepare_selected_applications", "get_review_queue", "get_workflow_status", "resume_workflow"}
+TOOLS = WORKFLOW_TOOLS | JOB_TOOLS | {"get_applicant_profile", "get_applicant_readiness", "get_application_readiness", "get_readiness_questions", "propose_applicant_facts", "get_application_answer"}
 TOOLS |= {"search_discovery_index", "get_discovered_job", "get_job_evidence", "sync_job_inbox", "get_inbox_sync_status", "list_inbox_events", "promote_discovered_job", "verify_discovered_job", "get_verification_status", "get_verification_evidence", "evaluate_verified_discovery", "search_verified_opportunities"}
 
 
@@ -118,7 +119,7 @@ def test_discovery_and_typed_schemas(agent_workspace):
                 assert tool.description
                 jsonschema.Draft202012Validator.check_schema(tool.input_schema)
                 jsonschema.Draft202012Validator.check_schema(tool.output_schema)
-                assert tool.annotations.read_only_hint == (tool.name not in {"save_job", "prepare_application", "ingest_sources", "propose_applicant_facts", "sync_job_inbox", "promote_discovered_job", "verify_discovered_job"})
+                assert tool.annotations.read_only_hint == (tool.name not in {"save_job", "prepare_application", "ingest_sources", "propose_applicant_facts", "sync_job_inbox", "promote_discovered_job", "verify_discovered_job", "search_opportunities", "select_opportunities", "prepare_selected_applications", "resume_workflow"})
                 args = {"job_id": 1} if tool.name in {"get_job", "get_fit_breakdown", "get_job_eligibility", "save_job", "prepare_application"} else {}
                 response = await client.call_tool(tool.name, args)
                 jsonschema.validate(response.structured_content, tool.output_schema)
@@ -223,7 +224,7 @@ def test_uninitialized_database(workspace, condition):
     before = snapshot(workspace)
     async def run():
         async with stdio_client(workspace, writes=True) as client:
-            assert len((await client.list_tools()).tools) == 32
+            assert len((await client.list_tools()).tools) == 39
             assert (await invoke(client, "get_active_goal"))["configuration_origin"] == "built_in"
             for tool in JOB_TOOLS - {"get_active_goal", "trial_source", "ingest_sources"}:
                 args = {"job_id": 1} if tool in {"get_job", "get_fit_breakdown", "save_job", "prepare_application", "get_job_eligibility"} else {}
@@ -331,7 +332,7 @@ def test_inprocess_operations_are_offline(agent_workspace, monkeypatch):
     monkeypatch.setattr(socket.socket, "connect", forbidden)
     async def run():
         async with Client(create_server(enable_local_writes=True, enable_applicant_profile_read=True)) as client:
-            assert len((await client.list_tools()).tools) == 32
+            assert len((await client.list_tools()).tools) == 39
             await invoke(client, "get_active_goal")
             await invoke(client, "search_jobs")
             await invoke(client, "get_source_yield")
@@ -399,7 +400,7 @@ def test_stdio_stdout_is_only_protocol(workspace):
         assert receive(1)["result"]["serverInfo"]["name"] == "jobpipe"
         send({"jsonrpc": "2.0", "method": "notifications/initialized"})
         send({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
-        assert len(receive(2)["result"]["tools"]) == 32
+        assert len(receive(2)["result"]["tools"]) == 39
         process.stdin.close()
         assert process.wait(timeout=15) == 0
         assert process.stdout.read() == ""

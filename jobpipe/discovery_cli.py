@@ -9,7 +9,27 @@ from . import db, discovery_index, inbox, services
 from . import verification
 
 discovery_app = typer.Typer(help="Search and maintain the local discovery index.")
+discoveries_app = typer.Typer(help="Verify indexed postings against their authoritative ATS.")
 inbox_app = typer.Typer(help="Manage the optional read-only employment inbox.")
+
+@discoveries_app.command("verify")
+def verify(discovery_id: int = typer.Argument(..., min=1), as_json: bool = typer.Option(False, "--json")) -> None:
+    """Verify one indexed discovery against its authoritative public source."""
+    _output(_run(verification.verify_discovery, discovery_id), as_json)
+
+@discoveries_app.command("verify-batch")
+def verify_batch(limit: int = typer.Option(20, min=1, max=100), offset: int = typer.Option(0, min=0), as_json: bool = typer.Option(False, "--json")) -> None:
+    """Verify one bounded page of discoveries without changing their identity."""
+    from . import db
+    from .verification import status
+    with db.connect(mode="ro") as conn:
+        rows = conn.execute("SELECT id FROM discovered_jobs WHERE id>? ORDER BY id LIMIT ?", (offset, limit)).fetchall()
+    items = []
+    for row in rows:
+        current = status(int(row[0]))
+        if current["status"] != "verified_active" or current.get("stale"):
+            items.append(verification.verify_discovery(int(row[0])))
+    _output({"items": items, "total": len(items)}, as_json)
 
 
 def _output(value, as_json: bool) -> None:
@@ -19,6 +39,12 @@ def _output(value, as_json: bool) -> None:
         for item in value["items"]:
             if "discovery_id" in item:
                 typer.echo(f"{item['discovery_id']}: {item.get('title') or 'Untitled'} — {item.get('company') or 'Unknown company'} ({item.get('discovery_status')})")
+                if item.get("sources"):
+                    typer.echo("  Sources: " + ", ".join(item["sources"]))
+                if item.get("apply_url") or item.get("source_url"):
+                    typer.echo("  URL: " + (discovery_index.best_application_url(item) or "unavailable"))
+                if item.get("missing_fields"):
+                    typer.echo("  Missing: " + ", ".join(item["missing_fields"]))
             else:
                 typer.echo(json.dumps(item, ensure_ascii=False))
         typer.echo(f"{value['total']} result(s)")
@@ -79,6 +105,16 @@ def check() -> None:
 @discovery_app.command("promote")
 def promote(discovery_id: int = typer.Argument(..., min=1), as_json: bool = typer.Option(False, "--json")) -> None:
     _output(_run(discovery_index.promote, discovery_id), as_json)
+
+
+@discovery_app.command("report-link")
+def report_link(discovery_id: int = typer.Argument(..., min=1),
+                status: str = typer.Option(..., "--status", help="open, dead, or unknown"),
+                note: str = typer.Option("", "--note"), url: str = typer.Option(None, "--url"),
+                as_json: bool = typer.Option(False, "--json")) -> None:
+    """Record local user evidence without changing application or ATS status."""
+    from .shortlist import report_link as record
+    _output(_run(record, discovery_id, status, note, url=url), as_json)
 
 
 @discovery_app.command("verify")

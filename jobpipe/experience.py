@@ -20,7 +20,9 @@ _YEARS = re.compile(
     rf"\b(?P<prefix>at least\s+|minimum(?: of)?\s+|min\.?\s+|up to\s+|maximum(?: of)?\s+|no more than\s+)?"
     rf"(?P<lo>{_NUMBER})\s*(?:(?:[-–—]|to)\s*(?P<hi>{_NUMBER})\s*)?"
     r"(?P<plus>\+)?\s*years?\b", re.I)
-_PREFERRED = re.compile(r"\b(preferred|preferably|nice.to.have|bonus|ideally|desirable)\b", re.I)
+_PREFERRED = re.compile(
+    r"\b(preferred|preferably|nice.to.have|bonus|ideally|desirable|not required|"
+    r"not a requirement|added plus|would be (?:a )?plus|would be (?:a )?bonus)\b", re.I)
 
 
 def extract_experience_requirements(text: str) -> list[ExperienceRequirement]:
@@ -32,7 +34,7 @@ def extract_experience_requirements(text: str) -> list[ExperienceRequirement]:
         if not stripped:
             continue
         heading = stripped.lower().strip(" :*-#")
-        if heading in {"preferred", "preferred qualifications", "preferred skills", "nice to have", "nice-to-have", "bonus", "bonus points"}:
+        if heading in {"preferred", "preferred qualifications", "preferred skills", "nice to have", "nice-to-have", "bonus", "bonus points"} or _PREFERRED.search(stripped):
             preferred_section = True
         elif heading in {"required", "requirements", "required qualifications", "required skills", "qualifications", "minimum qualifications", "responsibilities", "benefits", "what you will do", "what you need"}:
             preferred_section = False
@@ -52,8 +54,11 @@ def extract_experience_requirements(text: str) -> list[ExperienceRequirement]:
                 maximum=lo if upper_only else hi,
                 upper_open=bool(match["plus"]),
                 preferred=preferred_section or bool(_PREFERRED.search(stripped)),
+                # A simple open-ended minimum (for example, "4+ years") is
+                # still clear evidence. Ranges such as "2-10+" and explicit
+                # alternatives remain ambiguous.
                 ambiguous=bool(hi is not None and (hi < lo or match["plus"]))
-                          or bool(re.search(r"\bor\b|equivalent|combined", context)),
+                          or bool(re.search(r"\b(?:or equivalent|equivalent experience|combined experience)\b", context)),
                 evidence=stripped,
             ))
     return list(dict.fromkeys(result))

@@ -1,0 +1,306 @@
+- generic [active] [ref=e1]:
+  - main [ref=e2]:
+    - generic [ref=e3]:
+      - link [ref=e5] [cursor=pointer]:
+        - /url: https://www.figma.com/careers/
+        - img "Figma Logo" [ref=e6]
+      - generic [ref=e7]:
+        - link "Back to jobs" [ref=e8] [cursor=pointer]:
+          - /url: https://www.figma.com/careers/
+        - generic [ref=e12]:
+          - generic [ref=e13]:
+            - heading "Software Engineer - Full Stack" [level=1] [ref=e14]
+            - generic [ref=e15]: San Francisco, CA • New York, NY • United States
+          - button "Apply" [ref=e19] [cursor=pointer]
+        - generic [ref=e20]:
+          - paragraph [ref=e22]: Figma is growing our team of passionate creatives and builders on a mission to make design accessible to all. Figma’s platform helps teams bring ideas to life—whether you're brainstorming, creating a prototype, translating designs into code, or iterating with AI. From idea to product, Figma empowers teams to streamline workflows, move faster, and work together in real time from anywhere in the world. If you're excited to shape the future of design and collaboration, join us!
+          - generic [ref=e24]:
+            - generic [ref=e25]: As a Full Stack Engineer, you’ll have the opportunity to build both the products and the platforms that empower millions of users—from startups to Fortune 500 companies—to create and collaborate in real time. Whether you’re designing core features, improving developer workflows, scaling enterprise infrastructure, or launching entirely new products, your work will directly shape the future of how teams bring ideas to life. You’ll take on complex technical challenges across the stack, building intuitive user experiences, optimizing performance in real-time collaborative systems, and designing secure, reliable, and scalable systems to support Figma’s rapid growth and global expansion.
+            - generic [ref=e27]: Our engineers are highly cross-functional, partnering closely with Product, Design, Research, and Data to deliver best-in-class experiences. If you’re excited to work across the stack, push the boundaries of product development, and help scale the systems that power Figma, we’d love for you to join us.
+            - generic [ref=e29]: This opportunity applies to openings at varying seniority levels across our teams, including but not limited to Figma Editor, FigJam, Figma Slides, Figma Sites, Figma Buzz, Growth & Monetization, Internal Tools, Frontend Platform, and our cross-product Foundations team. We’ll discuss more specifics about open roles during the interview process.
+            - generic [ref=e31]: This is a full-time role that can be held from one of our US hubs or remotely in the United States.
+            - strong [ref=e33]: "What you’ll do at Figma:"
+            - list [ref=e34]:
+              - listitem [ref=e35]: Design, build, and ship high-quality features across the stack, from polished front-end experiences to scalable back-end systems
+              - listitem [ref=e36]: Contribute to both new product development and improvements to established products, balancing user experience craft with performance and architecture quality
+              - listitem [ref=e37]: Own projects end-to-end — ideation, technical design, implementation, testing, launch, and iteration
+              - listitem [ref=e38]: Collaborate with cross-functional partners in Product, Design, Research, and Data to shape product direction and strategy
+              - listitem [ref=e39]: Operate, monitor, and continuously improve the systems you build, with a strong focus on reliability, security, and scalability
+              - listitem [ref=e40]: Mentor teammates, contribute to team culture, and share knowledge through code reviews, design critiques, and pairing
+            - strong [ref=e41]: "We’d love to hear from you if you have:"
+            - list [ref=e42]:
+              - listitem [ref=e43]: Proven experience in shipping and maintaining full-stack applications in production
+              - listitem [ref=e44]: Strong proficiency in modern front-end frameworks (e.g., React/TypeScript) and back-end technologies (e.g., Ruby, Python, Go, C++, PostgreSQL)
+              - listitem [ref=e45]: A product mindset, with the ability to translate user needs into scalable technical solutions
+              - listitem [ref=e46]: Excellent collaboration and communication skills, with experience working effectively across cross-functional teams
+              - listitem [ref=e47]: Passion for engineering craft and building polished, maintainable, and scalable systems
+              - listitem [ref=e48]: Experience using AI-assisted development tools (e.g., GitHub Copilot, ChatGPT, Claude) to write, debug, and optimize code
+            - strong [ref=e49]: "While not required, it’s an added plus if you also have:"
+            - list [ref=e50]:
+              - listitem [ref=e51]: Familiarity with C++ and WebAssembly in user-facing applications
+              - listitem [ref=e52]: Background in areas such as growth engineering, frontend platform work (build systems, web performance, shared UI/component infrastructure), developer tooling, billing and payments infrastructure, or extensibility platforms (plugins, APIs, widgets)
+              - listitem [ref=e53]: Exposure to technologies like Stripe, Salesforce, Snowflake, SCIM, SAML, or experimentation and observability tooling
+              - listitem [ref=e54]: Experience leading large-scale projects or launching 0→1 products, with a passion for mentoring peers and shaping engineering culture
+            - generic [ref=e55]: At Figma, one of our values is Grow as you go. We believe in hiring smart, curious people who are excited to learn and develop their skills. If you’re excited about this role but your past experience doesn’t align perfectly with the points outlined in the job description, we encourage you to apply anyways. You may be just the right candidate for this or other roles.
+          - generic [ref=e59]:
+            - generic [ref=e62]:
+              - paragraph [ref=e63]:
+                - strong [ref=e64]: Pay Transparency Disclosure
+              - paragraph [ref=e65]: Job level and actual compensation will be decided based on factors including, but not limited to, individual qualifications objectively assessed during the interview process (including skills and prior relevant experience, potential impact, and scope of role), market demands, and specific work location.
+              - paragraph [ref=e66]: Figma offers equity to employees, as well as a competitive package of additional benefits, including health, dental, and vision coverage; retirement benefits with company contributions; parental leave and reproductive or family planning support; mental health and wellness benefits; and paid time off. Figma provides paid sick leave, holidays, and other leave benefits in compliance with applicable federal, state, and local laws, including the requirements of the Washington Minimum Wage Act and related regulations. Exempt employees are eligible for employer‑provided paid flexible PTO in addition to flexible paid sick leave. PTO is subject to manager approval. Additional benefits may include company recharge days, cell phone and home internet reimbursements, and a number of lifestyle spending accounts. Figma also offers sales incentive compensation for most sales roles and an annual bonus plan for eligible non-sales roles. All compensation and benefits are subject to applicable plan terms and may be modified by Figma at any time, consistent with applicable law.
+            - paragraph [ref=e67]: "Annual Base Salary Range:"
+            - paragraph [ref=e68]: $153,000 - $376,000 USD
+          - generic [ref=e69]:
+            - paragraph [ref=e70]:
+              - text: At Figma we celebrate and support our differences. We know employing a team rich in diverse thoughts, experiences, and opinions allows our employees, our product and our community to flourish. Figma is an
+              - link "equal opportunity workplace" [ref=e71] [cursor=pointer]:
+                - /url: https://www.eeoc.gov/sites/default/files/2022-10/EEOC_KnowYourRights_screen_reader_10_20.pdf
+              - text: "- we are dedicated to equal employment opportunities regardless of race, color, ancestry, religion, sex, national origin, sexual orientation, age, citizenship, marital status, disability, gender identity/expression, veteran status"
+              - strong [ref=e72]: ","
+              - text: or any other characteristic protected by law. We also consider qualified applicants regardless of criminal histories, consistent with legal requirements.
+            - paragraph [ref=e73]:
+              - text: We will work to ensure individuals with disabilities are provided reasonable accommodation to apply for a role, participate in the interview process, perform essential job functions, and receive other benefits and privileges of employment. If you require accommodation, please reach out to
+              - link "accommodations-ext@figma.com" [ref=e74] [cursor=pointer]:
+                - /url: mailto:accommodations-ext@figma.com
+              - text: . These modifications enable an individual with a disability to have an equal opportunity not only to get a job, but successfully perform their job tasks to the same extent as people without disabilities.
+            - paragraph [ref=e75]: "Examples of accommodations include but are not limited to:"
+            - list [ref=e76]:
+              - listitem [ref=e77]: Holding interviews in an accessible location
+              - listitem [ref=e78]: Enabling closed captioning on video conferencing
+              - listitem [ref=e79]: Ensuring all written communication be compatible with screen readers
+              - listitem [ref=e80]: Changing the mode or format of interviews
+            - paragraph [ref=e81]: To ensure the integrity of our hiring process and facilitate a more personal connection, we require all candidates keep their cameras on during video interviews. Additionally, if hired you will be required to attend in person onboarding.
+            - paragraph [ref=e82]:
+              - text: By applying for this job, the candidate acknowledges and agrees that any personal data contained in their application or supporting materials will be processed in accordance with
+              - link "Figma's Candidate Privacy Notice" [ref=e83] [cursor=pointer]:
+                - /url: https://www.figma.com/legal/candidate-privacy-notice/
+              - text: .
+            - paragraph [ref=e84]:
+              - strong [ref=e85]: "Application limits:"
+              - text: "To help candidates focus on the opportunities most relevant to their skills and experience, Figma limits the number and frequency of applications. These limits apply to all roles:"
+            - list [ref=e86]:
+              - listitem [ref=e87]: Candidates may submit up to 5 applications during any rolling 30-day period.
+              - listitem [ref=e88]: Candidates may not reapply to the same role while an application is active or within 90 days of receiving a rejection.
+            - paragraph [ref=e89]: Once the applicable days has passed, candidates are welcome to apply again.
+        - generic [ref=e93]:
+          - paragraph [ref=e94]: Create a Job Alert
+          - paragraph [ref=e95]: Interested in building your career at Figma? Get future opportunities sent straight to your email.
+          - button "Create alert" [ref=e96] [cursor=pointer]
+      - separator [ref=e97]
+      - generic [ref=e98]:
+        - generic [ref=e100]:
+          - heading "Apply for this job" [level=2] [ref=e102]
+          - generic [ref=e103]:
+            - paragraph [ref=e105]: "*"
+            - paragraph [ref=e106]: indicates a required field
+        - generic [ref=e109]:
+          - generic [ref=e110]:
+            - generic [ref=e113]:
+              - generic [ref=e114]: First Name*
+              - textbox "First Name" [ref=e115]
+            - generic [ref=e118]:
+              - generic [ref=e119]: Last Name*
+              - textbox "Last Name" [ref=e120]
+            - generic [ref=e123]:
+              - generic [ref=e124]: Email*
+              - textbox "Email" [ref=e125]
+            - group "Phone" [ref=e127]:
+              - generic [ref=e131]:
+                - generic [ref=e132]: Country*
+                - generic [ref=e133]:
+                  - log [ref=e135]
+                  - generic [ref=e137]:
+                    - combobox "Country" [ref=e140]
+                    - button "Toggle flyout" [ref=e142] [cursor=pointer]
+                  - textbox [aria-hidden]
+              - generic [ref=e147]:
+                - generic [ref=e148]: Phone*
+                - textbox "Phone" [ref=e149]
+            - generic [ref=e150]:
+              - generic [ref=e152]:
+                - generic [ref=e153]: Location (City)*
+                - generic [ref=e154]:
+                  - log [ref=e156]
+                  - combobox "Location (City)" [ref=e161]
+                  - textbox [aria-hidden]
+              - button "Locate me" [ref=e162] [cursor=pointer]
+            - group "Resume/CV*" [ref=e164]:
+              - generic [ref=e167]:
+                - generic [ref=e169]:
+                  - button "Attach" [ref=e170] [cursor=pointer]
+                  - generic [ref=e171]: Attach
+                  - button "Attach" [ref=e172]
+                - button "Dropbox" [ref=e174] [cursor=pointer]
+                - button "Google Drive" [ref=e176] [cursor=pointer]
+                - generic [ref=e178]:
+                  - button "Enter manually" [ref=e179] [cursor=pointer]
+                  - generic [ref=e180]: Enter manually
+                - paragraph [ref=e181]: "Accepted file types: pdf, doc, docx, txt, rtf"
+          - generic [ref=e182]:
+            - separator [ref=e183]
+            - generic [ref=e186]:
+              - generic [ref=e187]: LinkedIn Profile
+              - textbox "LinkedIn Profile" [ref=e188]
+            - generic [ref=e191]:
+              - generic [ref=e192]: Other Website
+              - textbox "Other Website" [ref=e193]
+            - generic [ref=e194]:
+              - generic [ref=e196]:
+                - generic [ref=e197]: Why do you want to join Figma?*
+                - textbox "Why do you want to join Figma?" [ref=e198]
+              - paragraph [ref=e201]: Please share 3-4 sentences on why you want to join Figma
+            - generic [ref=e202]:
+              - generic [ref=e204]:
+                - generic [ref=e205]: Pronouns
+                - generic [ref=e206]:
+                  - log [ref=e208]
+                  - generic [ref=e210]:
+                    - generic [ref=e211]:
+                      - generic [ref=e212]: Select...
+                      - combobox "Pronouns" [ref=e214]
+                    - button "Toggle flyout" [ref=e216] [cursor=pointer]
+              - paragraph [ref=e221]: If you'd like to, please let us know your pronouns.
+            - generic [ref=e222]:
+              - generic [ref=e224]:
+                - generic [ref=e225]: Additional Information
+                - textbox "Additional Information" [ref=e226]
+              - paragraph [ref=e229]: Add a cover letter or anything else you'd like to share
+            - generic [ref=e230]:
+              - generic [ref=e232]:
+                - generic [ref=e233]: From where do you intend to work? *
+                - textbox "From where do you intend to work?" [ref=e234]
+              - paragraph [ref=e237]: "Please list city and state. (ie: San Francisco, CA)"
+            - generic [ref=e240]:
+              - generic [ref=e241]: Preferred First Name
+              - textbox "Preferred First Name" [ref=e242]
+            - generic [ref=e245]:
+              - generic [ref=e246]: Are you authorized to work in the country for which you applied? *
+              - generic [ref=e247]:
+                - log [ref=e249]
+                - generic [ref=e251]:
+                  - generic [ref=e252]:
+                    - generic [ref=e253]: Select...
+                    - combobox "Are you authorized to work in the country for which you applied?" [ref=e255]
+                  - button "Toggle flyout" [ref=e257] [cursor=pointer]
+                - textbox [aria-hidden]
+            - generic [ref=e262]:
+              - generic [ref=e263]: Have you ever worked for Figma before, as an employee or a contractor/consultant? *
+              - generic [ref=e264]:
+                - log [ref=e266]
+                - generic [ref=e268]:
+                  - generic [ref=e269]:
+                    - generic [ref=e270]: Select...
+                    - combobox "Have you ever worked for Figma before, as an employee or a contractor/consultant?" [ref=e272]
+                  - button "Toggle flyout" [ref=e274] [cursor=pointer]
+                - textbox [aria-hidden]
+            - generic [ref=e279]:
+              - generic [ref=e280]: How many years of professional experience do you have in this type of role (excluding internships)?*
+              - generic [ref=e281]:
+                - log [ref=e283]
+                - generic [ref=e285]:
+                  - generic [ref=e286]:
+                    - generic [ref=e287]: Select...
+                    - combobox "How many years of professional experience do you have in this type of role (excluding internships)?" [ref=e289]
+                  - button "Toggle flyout" [ref=e291] [cursor=pointer]
+                - textbox [aria-hidden]
+            - generic [ref=e296]:
+              - generic [ref=e297]: Have you worked as a full-time software engineer in a professional setting (excluding internships)?*
+              - generic [ref=e298]:
+                - log [ref=e300]
+                - generic [ref=e302]:
+                  - generic [ref=e303]:
+                    - generic [ref=e304]: Select...
+                    - combobox "Have you worked as a full-time software engineer in a professional setting (excluding internships)?" [ref=e306]
+                  - button "Toggle flyout" [ref=e308] [cursor=pointer]
+                - textbox [aria-hidden]
+            - generic [ref=e313]:
+              - generic [ref=e314]: Have you built and maintained user-facing web applications in a professional setting?
+              - generic [ref=e315]:
+                - log [ref=e317]
+                - generic [ref=e319]:
+                  - generic [ref=e320]:
+                    - generic [ref=e321]: Select...
+                    - combobox "Have you built and maintained user-facing web applications in a professional setting?" [ref=e323]
+                  - button "Toggle flyout" [ref=e325] [cursor=pointer]
+            - generic [ref=e328]:
+              - generic [ref=e330]:
+                - generic [ref=e331]: Our Full Stack Engineer role can lead to opportunities on a variety of teams across both Product and Infrastructure. Do you have experience with any of the following areas?
+                - generic [ref=e332]:
+                  - log [ref=e334]
+                  - generic [ref=e336]:
+                    - generic [ref=e337]:
+                      - generic [ref=e338]: Select...
+                      - combobox "Our Full Stack Engineer role can lead to opportunities on a variety of teams across both Product and Infrastructure. Do you have experience with any of the following areas?" [ref=e340]
+                    - button "Toggle flyout" [ref=e342] [cursor=pointer]
+              - paragraph [ref=e347]:
+                - emphasis [ref=e348]:
+                  - strong [ref=e349]: Please select a maximum of 2 areas below.
+                  - generic [ref=e350]: "Please note:"
+                  - text: Expressing interest here does not guarantee you'll join a specific team. Team alignment based on different factors including business needs and will be discussed later in the process.
+            - generic [ref=e353]:
+              - generic [ref=e354]: Which of the following best describes your primary technical expertise?
+              - generic [ref=e355]:
+                - log [ref=e357]
+                - generic [ref=e359]:
+                  - generic [ref=e360]:
+                    - generic [ref=e361]: Select...
+                    - combobox "Which of the following best describes your primary technical expertise?" [ref=e363]
+                  - button "Toggle flyout" [ref=e365] [cursor=pointer]
+            - generic [ref=e370]:
+              - generic [ref=e371]: Which programming languages do you regularly use in a professional setting?
+              - generic [ref=e372]:
+                - log [ref=e374]
+                - generic [ref=e376]:
+                  - generic [ref=e377]:
+                    - generic [ref=e378]: Select...
+                    - combobox "Which programming languages do you regularly use in a professional setting?" [ref=e380]
+                  - button "Toggle flyout" [ref=e382] [cursor=pointer]
+          - generic [ref=e385]:
+            - separator [ref=e386]
+            - generic [ref=e387]:
+              - heading "Voluntary Self-Identification" [level=2] [ref=e388]
+              - paragraph [ref=e389]: For government reporting purposes, we ask candidates to respond to the below self-identification survey. Completion of the form is entirely voluntary. Whatever your decision, it will not be considered in the hiring process or thereafter. Any information that you do provide will be recorded and maintained in a confidential file.
+              - paragraph [ref=e390]: As set forth in Figma’s Equal Employment Opportunity policy, we do not discriminate on the basis of any protected group status under any applicable law.
+            - generic [ref=e393]:
+              - generic [ref=e394]: Gender
+              - generic [ref=e395]:
+                - log [ref=e397]
+                - generic [ref=e399]:
+                  - generic [ref=e400]:
+                    - generic [ref=e401]: Select...
+                    - combobox "Gender" [ref=e403]
+                  - button "Toggle flyout" [ref=e405] [cursor=pointer]
+            - generic [ref=e408]:
+              - generic [ref=e410]:
+                - generic [ref=e411]: Are you Hispanic/Latino?
+                - generic [ref=e412]:
+                  - log [ref=e414]
+                  - generic [ref=e416]:
+                    - generic [ref=e417]:
+                      - generic [ref=e418]: Select...
+                      - combobox "Are you Hispanic/Latino?" [ref=e420]
+                    - button "Toggle flyout" [ref=e422] [cursor=pointer]
+              - link "Race & Ethnicity Definitions" [ref=e425] [cursor=pointer]:
+                - /url: https://job-boards.cdn.greenhouse.io/docs/2023/RaceEthnicityDefinitions.pdf
+            - generic [ref=e426]:
+              - paragraph [ref=e427]: "If you believe you belong to any of the categories of protected veterans listed below, please indicate by making the appropriate selection. As a government contractor subject to the Vietnam Era Veterans Readjustment Assistance Act (VEVRAA), we request this information in order to measure the effectiveness of the outreach and positive recruitment efforts we undertake pursuant to VEVRAA. Classification of protected categories is as follows:"
+              - paragraph [ref=e428]: "A \"disabled veteran\" is one of the following: a veteran of the U.S. military, ground, naval or air service who is entitled to compensation (or who but for the receipt of military retired pay would be entitled to compensation) under laws administered by the Secretary of Veterans Affairs; or a person who was discharged or released from active duty because of a service-connected disability."
+              - paragraph [ref=e429]: A "recently separated veteran" means any veteran during the three-year period beginning on the date of such veteran's discharge or release from active duty in the U.S. military, ground, naval, or air service.
+              - paragraph [ref=e430]: An "active duty wartime or campaign badge veteran" means a veteran who served on active duty in the U.S. military, ground, naval or air service during a war, or in a campaign or expedition for which a campaign badge has been authorized under the laws administered by the Department of Defense.
+              - paragraph [ref=e431]: An "Armed forces service medal veteran" means a veteran who, while serving on active duty in the U.S. military, ground, naval or air service, participated in a United States military operation for which an Armed Forces service medal was awarded pursuant to Executive Order 12985.
+            - generic [ref=e434]:
+              - generic [ref=e435]: Veteran Status
+              - generic [ref=e436]:
+                - log [ref=e438]
+                - generic [ref=e440]:
+                  - generic [ref=e441]:
+                    - generic [ref=e442]: Select...
+                    - combobox "Veteran Status" [ref=e444]
+                  - button "Toggle flyout" [ref=e446] [cursor=pointer]
+          - button "Submit application" [ref=e450] [cursor=pointer]
+  - contentinfo [ref=e451]:
+    - generic [ref=e452]:
+      - paragraph [ref=e453]: Powered by
+      - link [ref=e454] [cursor=pointer]:
+        - /url: https://www.greenhouse.com
+        - img "Greenhouse logo" [ref=e455]

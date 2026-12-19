@@ -1,3 +1,5 @@
+"""Regression coverage for authoritative discovery verification and evidence history."""
+
 from __future__ import annotations
 
 from contextlib import closing
@@ -318,6 +320,83 @@ def test_email_observation_cannot_impersonate_canonical_import(initialized_works
     result = verification.verify_discovery(discovery_id, fetcher=lambda url: called.append(url) or {})
     assert result["status"] == "unresolved"
     assert called == []
+
+
+@pytest.mark.parametrize("provider,token,external_id", [
+    ("greenhouse", "example", "12345"),
+    ("lever", "example", "12345678-1234-1234-1234-123456789abc"),
+])
+def test_indexed_authoritative_ats_identity_resolves(initialized_workspace, provider, token, external_id):
+    source = {"provider": provider, "company": "Example", "board_token" if provider == "greenhouse" else "account": token}
+    (Path.cwd() / "data" / "job_sources.yaml").write_text(yaml.safe_dump([source]))
+    with closing(db.connect(mode="rw")) as conn, conn:
+        did, _ = discovery_index.add_observation(conn, {"provider": provider, "external_id": external_id,
+            "title": "Engineer", "company": "Example", "source_url": "https://example.com/careers/job"},
+            source_type=provider, source_id=f"{provider}:{token}", document_id=external_id, authoritative=True)
+    result = verification.verify_discovery(did, fetcher=lambda url: {"id": external_id, "title": "Engineer",
+        "companyName": "Example", "absolute_url": "https://example.com/careers/job", "content": "Python required"})
+    assert result["status"] == "verified_active"
+    assert result["candidate_sources"][0]["resolution"] == "trusted_indexed_ats_observation"
+    assert verification.status(did)["status"] == "verified_active"
+
+
+def test_private_tracking_url_is_never_promoted_when_ats_omits_destination(initialized_workspace):
+    secret = "private-tracking-secret"
+    (Path.cwd() / "data" / "job_sources.yaml").write_text(yaml.safe_dump([
+        {"provider": "greenhouse", "company": "Example", "board_token": "example"}]))
+    with closing(db.connect(mode="rw")) as conn, conn:
+        did, _ = discovery_index.add_observation(conn, {"title": "PRIVATE EMAIL SENTINEL",
+            "source_url": f"https://boards.greenhouse.io/example/jobs/98765?token={secret}"},
+            source_type="gmail", source_id="gmail:private.example", document_id="private-message", private=True)
+    result = verification.verify_discovery(did, fetcher=lambda url: {"id": 98765, "title": "Public Engineer",
+        "companyName": "Example", "content": "Python required."})
+    assert result["status"] == "verified_active"
+    public = discovery_index.get_discovery(did, include_private=False)
+    for value in (result, public, verification.status(did)):
+        text = json.dumps(value)
+        assert secret not in text and "PRIVATE EMAIL SENTINEL" not in text and "private.example" not in text
+    assert not public.get("source_url") and not public.get("apply_url")
+
+
+@pytest.mark.parametrize("change", ["wrong_document", "untrusted", "wrong_board", "wrong_provider", "missing_config", "malformed"])
+def test_indexed_identity_fails_closed(initialized_workspace, change):
+    path = Path.cwd() / "data" / "job_sources.yaml"
+    path.write_text(yaml.safe_dump([{"provider": "greenhouse", "company": "Example", "board_token": "example"}]))
+    with closing(db.connect(mode="rw")) as conn, conn:
+        did, _ = discovery_index.add_observation(conn, {"provider": "greenhouse", "external_id": "12345",
+            "title": "Engineer", "source_url": "https://example.com/careers/job"},
+            source_type="greenhouse", source_id="greenhouse:example", document_id="12345", authoritative=True)
+        if change == "wrong_document":
+            conn.execute("UPDATE job_observations SET document_id='999' WHERE discovery_id=?", (did,))
+        elif change == "untrusted":
+            conn.execute("UPDATE job_observations SET authoritative=0 WHERE discovery_id=?", (did,))
+        elif change == "wrong_board":
+            conn.execute("UPDATE job_observations SET source_id='greenhouse:other' WHERE discovery_id=?", (did,))
+        elif change == "wrong_provider":
+            conn.execute("UPDATE job_observations SET source_type='lever' WHERE discovery_id=?", (did,))
+        elif change == "malformed":
+            conn.execute("UPDATE job_observations SET facts_json='[]' WHERE discovery_id=?", (did,))
+    if change == "missing_config":
+        path.unlink()
+    calls = []
+    result = verification.verify_discovery(did, fetcher=lambda url: calls.append(url) or {})
+    assert result["status"] == "unresolved"
+    assert calls == []
+
+
+def test_conflicting_authoritative_index_identities_are_not_resolved(initialized_workspace):
+    (Path.cwd() / "data" / "job_sources.yaml").write_text(yaml.safe_dump([
+        {"provider": "greenhouse", "company": "Example", "board_token": "example"}]))
+    with closing(db.connect(mode="rw")) as conn, conn:
+        did, _ = discovery_index.add_observation(conn, {"provider": "greenhouse", "external_id": "12345",
+            "source_url": "https://example.com/careers/one"}, source_type="greenhouse",
+            source_id="greenhouse:example", document_id="12345", authoritative=True)
+        discovery_index.add_observation(conn, {"provider": "greenhouse", "external_id": "67890",
+            "source_url": "https://example.com/careers/two"}, source_type="greenhouse",
+            source_id="greenhouse:example", document_id="67890", authoritative=True, target_discovery_id=did)
+    calls = []
+    assert verification.verify_discovery(did, fetcher=lambda url: calls.append(url) or {})["status"] == "unresolved"
+    assert not calls
 
 
 def test_canonical_import_requires_authoritative_identity_and_404_is_inconclusive(initialized_workspace):

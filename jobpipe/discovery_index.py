@@ -16,6 +16,15 @@ DISCOVERY_SCHEMA = """
 CREATE TABLE IF NOT EXISTS discovered_jobs (
  id INTEGER PRIMARY KEY, canonical_job_id INTEGER UNIQUE REFERENCES jobs(id), created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS discovery_job_members (
+ job_id INTEGER PRIMARY KEY REFERENCES jobs(id), discovery_id INTEGER NOT NULL REFERENCES discovered_jobs(id)
+);
+CREATE INDEX IF NOT EXISTS idx_discovery_members ON discovery_job_members(discovery_id);
+CREATE TABLE IF NOT EXISTS discovery_link_reports (
+ id INTEGER PRIMARY KEY, discovery_id INTEGER NOT NULL REFERENCES discovered_jobs(id),
+ url TEXT NOT NULL, status TEXT NOT NULL CHECK(status IN ('open','dead','unknown')),
+ note TEXT NOT NULL, reported_at TEXT NOT NULL, private INTEGER NOT NULL DEFAULT 0
+);
 CREATE TABLE IF NOT EXISTS job_observations (
  id INTEGER PRIMARY KEY, discovery_id INTEGER NOT NULL REFERENCES discovered_jobs(id),
  source_type TEXT NOT NULL, source_id TEXT NOT NULL, document_id TEXT NOT NULL,
@@ -112,6 +121,11 @@ def _identity(provider: str | None, external_id: str | None) -> str | None:
     return None
 
 
+def best_application_url(facts: dict[str, Any]) -> str | None:
+    """Return the first safe normalized application or source URL, if present."""
+    return normalize_url(facts.get("apply_url")) or normalize_url(facts.get("source_url"))
+
+
 def _alert_identity(url: str | None) -> str | None:
     if not url:
         return None
@@ -137,6 +151,79 @@ def canonical_facts(job: dict[str, Any]) -> dict[str, Any]:
     return facts
 
 
+def missing_fields(facts: dict[str, Any]) -> list[str]:
+    """List required discovery facts that are blank, including a usable URL."""
+    return [key for key in ("title", "company", "location", "description") if not str(facts.get(key) or "").strip()] + (
+        [] if best_application_url(facts) else ["application_url"])
+
+
+def has_application_history(conn: sqlite3.Connection, job_id: int) -> bool:
+    """Distinguish generated saved rows from user/application history."""
+    if conn.execute("""SELECT 1 FROM applications WHERE job_id=? AND
+        (status!='saved' OR coalesce(notes,'')!='' OR applied_at IS NOT NULL OR followup_at IS NOT NULL)""", (job_id,)).fetchone():
+        return True
+    if conn.execute("SELECT 1 FROM jobs WHERE id=? AND status NOT IN ('new','saved','')", (job_id,)).fetchone():
+        return True
+    for table in ('feedback', 'application_packets', 'application_execution_sessions'):
+        if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone():
+            if conn.execute(f"SELECT 1 FROM {table} WHERE job_id=? LIMIT 1", (job_id,)).fetchone():
+                return True
+    return False
+
+
+def member_job_ids(conn: sqlite3.Connection, discovery_id: int) -> list[int]:
+    """Return sorted canonical jobs represented by this discovery identity."""
+    return [int(r[0]) for r in conn.execute("""SELECT job_id FROM discovery_job_members WHERE discovery_id=?
+        UNION SELECT canonical_job_id FROM discovered_jobs WHERE id=? AND canonical_job_id IS NOT NULL
+        ORDER BY 1""", (discovery_id, discovery_id))]
+
+
+def resolve_id(conn: sqlite3.Connection, discovery_id: int, *, include_private: bool = False) -> int:
+    """Follow an authorized redirect, leaving hidden private redirects opaque."""
+    row = conn.execute("SELECT discovery_id FROM discovery_redirects WHERE old_id=? AND (private=0 OR ?=1)",
+                       (discovery_id, int(include_private))).fetchone()
+    return int(row[0]) if row else discovery_id
+
+
+def existing_job_for_import(conn: sqlite3.Connection, facts: dict[str, Any]) -> int | None:
+    """Reuse a canonical job before an importer can create a second tracker row."""
+    if str(facts.get("provider") or "manual") == "manual" and not normalize_url(facts.get("source_url")):
+        # Text-only jobs may share a generic form URL; it is not a posting identity.
+        return None
+    # Step 1: Establish provider identity and inspect only conflict-free normalized URLs.
+    ids: set[int] = set()
+    provider_key = _identity(facts.get("provider"), facts.get("external_id"))
+    for key in ("apply_url", "source_url"):
+        url = normalize_url(facts.get(key))
+        if not url or conn.execute("SELECT 1 FROM discovery_identity_conflicts WHERE kind='posting_url' AND value=?", (url,)).fetchone():
+            continue
+        rows = conn.execute("""SELECT DISTINCT d.id,d.canonical_job_id FROM discovered_jobs d
+            JOIN discovery_public p ON p.discovery_id=d.id WHERE d.canonical_job_id IS NOT NULL AND
+            (EXISTS(SELECT 1 FROM discovery_identities i WHERE i.discovery_id=d.id AND i.kind='posting_url' AND i.value=?)
+             OR EXISTS(SELECT 1 FROM job_observations o WHERE o.discovery_id=d.id AND o.private=0
+                 AND o.source_type='canonical_import' AND o.source_url=?
+                 AND json_extract(o.facts_json,'$.source_url') IS NOT NULL))""", (url, url)).fetchall()
+        for row in rows:
+            known = [r[0] for r in conn.execute("SELECT value FROM discovery_identities WHERE kind='provider' AND discovery_id=?", (row[0],))]
+            if provider_key and any(k.partition(':')[0] == provider_key.partition(':')[0] and k != provider_key for k in known):
+                continue
+            ids.add(int(row[1]))
+    # Step 2: Reuse only a unique match; ambiguity must not merge unrelated applications.
+    return next(iter(ids)) if len(ids) == 1 else None
+
+
+def _duplicate(conn: sqlite3.Connection, left: int, right: int, evidence: str, private: bool) -> None:
+    """Record an unordered duplicate pair without downgrading public evidence."""
+    if left != right:
+        a, b = sorted((left, right))
+        conn.execute("""INSERT INTO discovery_duplicates(left_id,right_id,evidence,private) VALUES(?,?,?,?)
+            ON CONFLICT(left_id,right_id) DO UPDATE SET evidence=CASE
+                WHEN discovery_duplicates.private=0 AND excluded.private=1 THEN discovery_duplicates.evidence
+                WHEN discovery_duplicates.private=excluded.private AND instr(discovery_duplicates.evidence,'conflict')>0
+                    THEN discovery_duplicates.evidence ELSE excluded.evidence END,
+            private=min(discovery_duplicates.private,excluded.private)""", (a, b, evidence, int(private)))
+
+
 def add_observation(conn: sqlite3.Connection, facts: dict[str, Any], *, source_type: str,
                     source_id: str, document_id: str, private: bool = False,
                     authoritative: bool = False, outcome: str | None = None,
@@ -146,20 +233,29 @@ def add_observation(conn: sqlite3.Connection, facts: dict[str, Any], *, source_t
     seen_at = datetime.now(timezone.utc).isoformat(timespec="microseconds")
     observed_at = observed_at or seen_at
     facts = {k: v for k, v in facts.items() if v is not None and v != ""}
-    provider_key = _identity(facts.get("provider"), facts.get("external_id"))
-    url = normalize_url(facts.get("apply_url") or facts.get("source_url"))
+    trusted = authoritative or source_type == "canonical_import"
+    provider_key = _identity(facts.get("provider"), facts.get("external_id")) if trusted else None
+    url = best_application_url(facts)
+    urls = sorted({u for key in ("apply_url", "source_url") if (u := normalize_url(facts.get(key)))})
+    if source_type == "canonical_import" and not provider_key and not normalize_url(facts.get("source_url")):
+        urls = []
     alert_key = _alert_identity(url) if private else None
     ids: set[int] = set()
     conflicts: set[int] = set()
+    anchor_id = None
     if target_discovery_id is not None:
+        target_discovery_id = resolve_id(conn, target_discovery_id, include_private=private or authoritative)
         if not conn.execute("SELECT 1 FROM discovered_jobs WHERE id=?", (target_discovery_id,)).fetchone():
             raise ValueError("Target discovery does not exist")
         ids.add(target_discovery_id)
+        anchor_id = target_discovery_id
     if canonical_job_id is not None:
-        row = conn.execute("SELECT id FROM discovered_jobs WHERE canonical_job_id=?", (canonical_job_id,)).fetchone()
+        row = conn.execute("""SELECT discovery_id FROM discovery_job_members WHERE job_id=?
+            UNION SELECT id FROM discovered_jobs WHERE canonical_job_id=?""", (canonical_job_id, canonical_job_id)).fetchone()
         if row:
             ids.add(row[0])
-    for kind, value in (("provider", provider_key), ("posting_url", url), ("alert_posting", alert_key)):
+            anchor_id = row[0]
+    for kind, value in [("provider", provider_key), ("alert_posting", alert_key), *[("posting_url", u) for u in urls]]:
         if kind == "posting_url" and source_type == "canonical_import" and provider_key:
             continue
         if kind == "posting_url" and value and conn.execute("SELECT 1 FROM discovery_identity_conflicts WHERE kind=? AND value=?", (kind, value)).fetchone():
@@ -168,19 +264,28 @@ def add_observation(conn: sqlite3.Connection, facts: dict[str, Any], *, source_t
             row = conn.execute("SELECT discovery_id FROM discovery_identities WHERE kind=? AND value=?", (kind, value)).fetchone()
             if row:
                 if kind == "posting_url":
-                    linked = conn.execute("SELECT canonical_job_id FROM discovered_jobs WHERE id=?", (row[0],)).fetchone()
                     known_providers = {r[0] for r in conn.execute("SELECT value FROM discovery_identities WHERE kind='provider' AND discovery_id=?", (row[0],))}
-                    mismatch = (canonical_job_id is not None and linked and linked[0] is not None and linked[0] != canonical_job_id)
-                    mismatch = mismatch or bool(provider_key and known_providers and provider_key not in known_providers)
+                    mismatch = bool(provider_key and any(k.partition(':')[0] == provider_key.partition(':')[0]
+                        and k != provider_key for k in known_providers))
+                    jobs = member_job_ids(conn, row[0])
+                    history_conflict = (canonical_job_id is not None and canonical_job_id not in jobs
+                        and has_application_history(conn, canonical_job_id)
+                        and any(has_application_history(conn, jid) for jid in jobs))
+                    if history_conflict:
+                        conflicts.add(row[0])
+                        continue
                     if mismatch:
                         conflicts.add(row[0])
                         conn.execute("INSERT OR IGNORE INTO discovery_identity_conflicts(kind,value) VALUES(?,?)", (kind, value))
                         conn.execute("DELETE FROM discovery_identities WHERE kind=? AND value=?", (kind, value))
                         continue
                 ids.add(row[0])
-    if authoritative and url and not conn.execute("SELECT 1 FROM discovery_identity_conflicts WHERE kind='posting_url' AND value=?", (url,)).fetchone():
-        # Exact URL equality is strong only after a trusted ATS observation confirms it.
-        candidates = {r[0] for r in conn.execute("SELECT DISTINCT discovery_id FROM job_observations WHERE private=1 AND source_url=?", (url,))}
+    for posting_url in urls if trusted and (authoritative or not provider_key) else []:
+        if conn.execute("SELECT 1 FROM discovery_identity_conflicts WHERE kind='posting_url' AND value=?", (posting_url,)).fetchone():
+            continue
+        # A provider observation or explicit local import may establish a URL;
+        # an email observation can only match one established by those sources.
+        candidates = {r[0] for r in conn.execute("SELECT DISTINCT discovery_id FROM job_observations WHERE source_url=?", (posting_url,))} - conflicts
         for candidate in sorted(candidates - ids):
             if not ids:
                 ids.add(candidate)
@@ -193,25 +298,37 @@ def add_observation(conn: sqlite3.Connection, facts: dict[str, Any], *, source_t
                 conn.execute("INSERT OR IGNORE INTO discovery_duplicates(left_id,right_id,evidence,private) VALUES(?,?,?,1)",
                              (a, b, "matching posting URL conflicts with existing identity"))
     if len(ids) > 1:
-        raise ValueError("Conflicting strong discovery identities require review")
+        def preference(did: int) -> tuple:
+            """Prefer a discovery with application history as the merge survivor."""
+            jobs = member_job_ids(conn, did)
+            history = any(has_application_history(conn, jid) for jid in jobs)
+            return (not history, history and did != anchor_id, not bool(jobs), did)
+        target = min(ids, key=preference)
+        for other in sorted(ids - {target}):
+            if not _merge_discoveries(conn, target, other):
+                conflicts.add(other)
+        ids = {target}
     if ids:
         discovery_id = ids.pop()
     else:
-        discovery_id = conn.execute("INSERT INTO discovered_jobs(canonical_job_id,created_at) VALUES(?,?)", (canonical_job_id, observed_at)).lastrowid
+        discovery_id = int(conn.execute("""SELECT max(value)+1 FROM (
+            SELECT coalesce(max(id),0) AS value FROM discovered_jobs
+            UNION ALL SELECT coalesce(max(old_id),0) FROM discovery_redirects)""").fetchone()[0])
+        conn.execute("INSERT INTO discovered_jobs(id,canonical_job_id,created_at) VALUES(?,?,?)", (discovery_id, canonical_job_id, observed_at))
     for other in conflicts:
         if other != discovery_id:
             a, b = sorted((other, discovery_id))
-            conn.execute("INSERT OR IGNORE INTO discovery_duplicates(left_id,right_id,evidence,private) VALUES(?,?,?,?)", (a, b, "posting URL conflicts with provider or canonical identity", int(private)))
+            _duplicate(conn, a, b, "strong identity conflict; preserve separate records and application history", private)
     if canonical_job_id is not None:
-        current = conn.execute("SELECT canonical_job_id FROM discovered_jobs WHERE id=?", (discovery_id,)).fetchone()[0]
-        if current is not None and current != canonical_job_id:
-            raise ValueError("Discovery is linked to a different canonical job")
-        conn.execute("UPDATE discovered_jobs SET canonical_job_id=? WHERE id=?", (canonical_job_id, discovery_id))
+        conn.execute("INSERT OR IGNORE INTO discovery_job_members(job_id,discovery_id) VALUES(?,?)", (canonical_job_id, discovery_id))
+        jobs = member_job_ids(conn, discovery_id)
+        primary = min(jobs, key=lambda jid: (not has_application_history(conn, jid), jid))
+        conn.execute("UPDATE discovered_jobs SET canonical_job_id=? WHERE id=?", (primary, discovery_id))
     # Email URLs may match an existing authoritative URL but cannot establish one.
     if authoritative or source_type == "canonical_import":
-        for kind, value in (("provider", provider_key), ("posting_url", url)):
+        for kind, value in [("provider", provider_key), *[("posting_url", u) for u in urls]]:
             ambiguous = kind == "posting_url" and value and conn.execute("SELECT 1 FROM discovery_identity_conflicts WHERE kind=? AND value=?", (kind, value)).fetchone()
-            if value and not ambiguous and (authoritative or kind == "provider"):
+            if value and not ambiguous and (authoritative or kind == "provider" or not provider_key):
                 conn.execute("INSERT OR IGNORE INTO discovery_identities(kind,value,discovery_id) VALUES(?,?,?)", (kind, value, discovery_id))
     if alert_key:
         conn.execute("INSERT OR IGNORE INTO discovery_identities(kind,value,discovery_id) VALUES('alert_posting',?,?)", (alert_key, discovery_id))
@@ -234,25 +351,40 @@ def _merge_discoveries(conn: sqlite3.Connection, target: int, other: int) -> boo
     """Merge only when neither canonical nor provider identities conflict."""
     if target == other:
         return True
-    jobs = [r[0] for r in conn.execute("SELECT canonical_job_id FROM discovered_jobs WHERE id IN (?,?) AND canonical_job_id IS NOT NULL", (target, other))]
+    jobs = sorted(set(member_job_ids(conn, target) + member_job_ids(conn, other)))
     providers = [r[0] for r in conn.execute("SELECT value FROM discovery_identities WHERE kind='provider' AND discovery_id IN (?,?)", (target, other))]
     by_provider: dict[str, set[str]] = {}
     for value in providers:
         provider, _, ext = value.partition(":")
         by_provider.setdefault(provider, set()).add(ext)
-    if len(set(jobs)) > 1 or any(len(values) > 1 for values in by_provider.values()):
+    if sum(has_application_history(conn, jid) for jid in jobs) > 1 or any(len(values) > 1 for values in by_provider.values()):
         return False
     private_only = not bool(conn.execute("SELECT 1 FROM job_observations WHERE discovery_id=? AND private=0", (other,)).fetchone())
+    for jid in jobs:
+        conn.execute("INSERT OR IGNORE INTO discovery_job_members(job_id,discovery_id) VALUES(?,?)", (jid, target))
+    conn.execute("UPDATE discovery_job_members SET discovery_id=? WHERE discovery_id=?", (target, other))
     conn.execute("UPDATE job_observations SET discovery_id=? WHERE discovery_id=?", (target, other))
     conn.execute("UPDATE discovery_identities SET discovery_id=? WHERE discovery_id=?", (target, other))
+    conn.execute("UPDATE discovery_verification_attempts SET discovery_id=? WHERE discovery_id=?", (target, other))
+    conn.execute("UPDATE discovery_link_reports SET discovery_id=? WHERE discovery_id=?", (target, other))
     conn.execute("UPDATE discovery_redirects SET discovery_id=? WHERE discovery_id=?", (target, other))
+    duplicate_links = conn.execute("SELECT * FROM discovery_duplicates WHERE left_id=? OR right_id=?", (other, other)).fetchall()
     conn.execute("DELETE FROM discovery_duplicates WHERE left_id=? OR right_id=?", (other, other))
+    for link in duplicate_links:
+        peer = link['right_id'] if link['left_id'] == other else link['left_id']
+        _duplicate(conn, target, peer, link['evidence'], bool(link['private']))
     conn.execute("DELETE FROM discovery_public WHERE discovery_id=?", (other,))
     conn.execute("DELETE FROM discovery_private WHERE discovery_id=?", (other,))
-    conn.execute("DELETE FROM discovered_jobs WHERE id=?", (other,))
+    sessions = conn.execute("SELECT 1 FROM sqlite_master WHERE name='application_execution_sessions'").fetchone()
+    referenced = sessions and conn.execute("SELECT 1 FROM application_execution_sessions WHERE discovery_id=?", (other,)).fetchone()
+    if referenced:
+        conn.execute("UPDATE discovered_jobs SET canonical_job_id=NULL WHERE id=?", (other,))
+    else:
+        conn.execute("DELETE FROM discovered_jobs WHERE id=?", (other,))
     conn.execute("INSERT OR REPLACE INTO discovery_redirects(old_id,discovery_id,private) VALUES(?,?,?)", (other, target, int(private_only)))
     if jobs:
-        conn.execute("UPDATE discovered_jobs SET canonical_job_id=? WHERE id=?", (jobs[0], target))
+        primary = min(jobs, key=lambda jid: (not has_application_history(conn, jid), jid))
+        conn.execute("UPDATE discovered_jobs SET canonical_job_id=? WHERE id=?", (primary, target))
     refresh_projection(conn, target)
     return True
 
@@ -273,6 +405,18 @@ def _possible_duplicates(conn: sqlite3.Connection, discovery_id: int, facts: dic
             matched += 1
             if matched == 20:
                 break
+    if not private and matched < 20:
+        # Email-first suggestions are visible only to authorized inbox readers.
+        for row in conn.execute("""SELECT d.discovery_id,d.title FROM discovery_private d
+            WHERE d.discovery_id!=? AND lower(d.company)=? AND NOT EXISTS
+            (SELECT 1 FROM discovery_public p WHERE p.discovery_id=d.discovery_id) ORDER BY d.discovery_id""", (discovery_id, company)):
+            if row[1] and SequenceMatcher(None, title, row[1].strip().casefold()).ratio() >= .85:
+                a, b = sorted((discovery_id, row[0]))
+                conn.execute("INSERT OR IGNORE INTO discovery_duplicates(left_id,right_id,evidence,private) VALUES(?,?,?,1)",
+                    (a, b, "similar company and title; identity unconfirmed"))
+                matched += 1
+                if matched == 20:
+                    break
 
 
 def _earliest_timestamp(values: list[str]) -> str:
@@ -336,8 +480,13 @@ def refresh_projection(conn: sqlite3.Connection, discovery_id: int) -> None:
             "classification_provenance": "manual" if manual else "deterministic",
             "filter_outcome": next((r["outcome"] for r in rows if r["outcome"]), None),
             "filter_reasons": json.loads(next((r["reasons_json"] for r in rows if r["outcome"]), "[]")),
-            "sources": sorted({r["source_id"] for r in rows}), "field_provenance": provenance}
-        metadata = " ".join(str(result.get(k) or "") for k in ("location", "remote_type", "employment_type", "role_family", "seniority", "filter_reasons"))
+            "sources": sorted({r["source_id"] for r in rows}), "field_provenance": provenance,
+            "missing_fields": missing_fields(facts)}
+        metadata = " ".join(str(result.get(k) or "") for k in (
+            "location", "remote_type", "employment_type", "role_family", "seniority", "filter_reasons", "sources"))
+        for row in rows:
+            observed = json.loads(row["facts_json"])
+            metadata += " " + " ".join(str(observed.get(key) or "") for key in ("source_url", "apply_url"))
         if private:
             # Search authorized supplemental job facts without promoting them over ATS facts.
             for row in rows:
@@ -346,14 +495,63 @@ def refresh_projection(conn: sqlite3.Connection, discovery_id: int) -> None:
                     metadata += " " + " ".join(str(supplemental.get(key) or "") for key in
                                                ("title", "company", "description", "location", "employment_type", "salary_text"))
         conn.execute(f"""INSERT INTO {table}(discovery_id,title,company,description,metadata,payload) VALUES(?,?,?,?,?,?)
-            ON CONFLICT(discovery_id) DO UPDATE SET title=excluded.title,company=excluded.company,description=excluded.description,metadata=excluded.metadata,payload=excluded.payload""",
+            ON CONFLICT(discovery_id) DO UPDATE SET title=excluded.title,company=excluded.company,description=excluded.description,metadata=excluded.metadata,payload=excluded.payload
+            WHERE {table}.payload IS NOT excluded.payload OR {table}.metadata IS NOT excluded.metadata
+                OR {table}.title IS NOT excluded.title OR {table}.company IS NOT excluded.company
+                OR {table}.description IS NOT excluded.description""",
             (discovery_id, result.get("title"), result.get("company"), result.get("description"), metadata, json.dumps(result)))
 
 
+def reconcile_existing(conn: sqlite3.Connection) -> None:
+    """Group legacy observations without pretending they were fetched again."""
+    # Step 1: Build candidate groups from stable provider and posting URL identities.
+    groups: dict[tuple[str, str], set[int]] = {}
+    established: set[tuple[str, str]] = set()
+    for row in conn.execute("SELECT discovery_id,source_type,authoritative,private,facts_json FROM job_observations"):
+        facts = json.loads(row["facts_json"])
+        trusted = bool(row["authoritative"]) or row["source_type"] == "canonical_import"
+        provider = _identity(facts.get("provider"), facts.get("external_id")) if trusted else None
+        if provider:
+            key = ("provider", provider)
+            established.add(key)
+            groups.setdefault(key, set()).add(row["discovery_id"])
+        if row["source_type"] == "canonical_import" and not provider and not normalize_url(facts.get("source_url")):
+            continue
+        for field in ("apply_url", "source_url"):
+            url = normalize_url(facts.get(field))
+            if not url:
+                continue
+            key = ("posting_url", url)
+            groups.setdefault(key, set()).add(row["discovery_id"])
+            if row["authoritative"] or (row["source_type"] == "canonical_import" and not provider and not row["private"]):
+                established.add(key)
+    # Step 2: Merge only established identities, preserving conflicts as separate records.
+    for key in sorted(established):
+        if conn.execute("SELECT 1 FROM discovery_identity_conflicts WHERE kind=? AND value=?", key).fetchone():
+            continue
+        ids = {resolve_id(conn, did, include_private=True) for did in groups[key]}
+        if len(ids) < 2:
+            continue
+        def preference(did: int) -> tuple:
+            """Keep linked canonical jobs on the surviving discovery identity."""
+            jobs = member_job_ids(conn, did)
+            return (not any(has_application_history(conn, jid) for jid in jobs), not bool(jobs), did)
+        target = min(ids, key=preference)
+        for other in sorted(ids - {target}):
+            if not _merge_discoveries(conn, target, other):
+                public = all(conn.execute("SELECT 1 FROM discovery_public WHERE discovery_id=?", (did,)).fetchone() for did in (target, other))
+                _duplicate(conn, target, other, "strong identity conflict; preserve separate records and application history", not public)
+
+
 def backfill_canonical(conn: sqlite3.Connection) -> None:
-    for row in conn.execute("SELECT * FROM jobs WHERE id NOT IN (SELECT canonical_job_id FROM discovered_jobs WHERE canonical_job_id IS NOT NULL)").fetchall():
+    conn.execute("""INSERT OR IGNORE INTO discovery_job_members(job_id,discovery_id)
+        SELECT canonical_job_id,id FROM discovered_jobs WHERE canonical_job_id IS NOT NULL""")
+    for row in conn.execute("SELECT * FROM jobs WHERE id NOT IN (SELECT job_id FROM discovery_job_members)").fetchall():
         facts = canonical_facts(dict(row))
         add_observation(conn, facts, source_type="canonical_import", source_id=row["source_id"] or "canonical:unattributed", document_id=str(row["id"]), canonical_job_id=row["id"])
+    reconcile_existing(conn)
+    for row in conn.execute("SELECT id FROM discovered_jobs WHERE id NOT IN (SELECT old_id FROM discovery_redirects)").fetchall():
+        refresh_projection(conn, row[0])
 
 
 def search(*, query: str | None = None, company: str | None = None, role_family: str | None = None,
@@ -456,6 +654,7 @@ def get_discovery(discovery_id: int, *, include_private: bool = False) -> dict[s
 
 
 def _availability(value: dict[str, Any]) -> dict[str, Any]:
+    value["missing_fields"] = missing_fields(value)
     timestamp = value.get("verified_last_observed")
     if value.get("verification_status") == "employer_observed" and value.get("discovery_status") in {"open", "stale"} and timestamp:
         try:
@@ -490,12 +689,18 @@ def get_evidence(discovery_id: int, *, include_private: bool = False, limit: int
             if value not in (None, ""):
                 variations.setdefault(key, {}).setdefault(str(value), []).append(row["source_id"])
     conflicts = [{"field": key, "values": [{"value": value, "sources": sorted(set(sources))} for value, sources in sorted(values.items())]} for key, values in variations.items() if len(values) > 1]
-    return {"items": items, "total": total, "limit": limit, "offset": offset, "next_offset": offset + limit if offset + limit < total else None, "possible_duplicates": duplicates, "possible_duplicates_truncated": len(links) > 100, "conflicts": conflicts, "conflicts_truncated": total > 1000}
+    reports = db.fetch_all("""SELECT url,status,note,reported_at FROM discovery_link_reports
+        WHERE discovery_id=? AND (private=0 OR ?=1) ORDER BY id DESC LIMIT 100""", (discovery_id, int(include_private)))
+    return {"items": items, "total": total, "limit": limit, "offset": offset, "next_offset": offset + limit if offset + limit < total else None, "possible_duplicates": duplicates, "possible_duplicates_truncated": len(links) > 100, "conflicts": conflicts, "conflicts_truncated": total > 1000,
+            "link_reports": [dict(r) for r in reports]}
 
 
 def reindex() -> dict[str, str]:
     from . import db
     with closing(db.connect(mode="rw")) as conn, conn:
+        reconcile_existing(conn)
+        for row in conn.execute("SELECT id FROM discovered_jobs WHERE id NOT IN (SELECT old_id FROM discovery_redirects)").fetchall():
+            refresh_projection(conn, row[0])
         for table in ("discovery_public_fts", "discovery_private_fts"):
             conn.execute(f"INSERT INTO {table}({table}) VALUES('rebuild')")
             conn.execute(f"INSERT INTO {table}({table},rank) VALUES('integrity-check',1)")

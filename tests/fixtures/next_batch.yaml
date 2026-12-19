@@ -1,0 +1,28 @@
+# Sanitized regression fixture based on the previous local application batch.
+- id: 11
+  company: LandOffer
+  title: Junior Software Engineer
+  source_url: https://www.indeed.com/viewjob?jk=42db7e8cf3438f49
+  status: applied
+  notes: 'Tailored resume: local LandOffer resume.pdf'
+  followup_at: '2026-11-20T22:04:10+00:00'
+- id: 12
+  company: Mercury Insurance
+  title: Software Engineer I
+  source_url: https://careers-mercuryinsurance.icims.com/jobs/6943/software-engineer-i/job?in_iframe=1
+  status: applied
+  notes: 'Tailored resume: local Mercury resume.pdf'
+  followup_at: '2026-11-20T22:04:10+00:00'
+- id: 13
+  company: Jamf
+  title: Associate Software Engineer (Full Stack)
+  source_url: https://www.jamf.com/about/careers/jobs/?gh_jid=6254227004
+  status: archived
+  notes: Application link is dead.
+- id: 14
+  company: Outlier
+  title: Remote Coding Expertise for AI Training
+  source_url: https://app.outlier.ai/opportunities/4487501005
+  status: applied
+  notes: Previously applied. Technical assessment pending.
+  followup_at: '2026-11-20T22:04:11+00:00'

@@ -1,0 +1,126 @@
+Synthetic disposable-database example; these are fixture scores.
+
+Shortlist — all (5 result(s))
+
+Discovery 5 / job 15: Junior Backend Engineer — Example Labs
+Role: backend_api | Location: Remote - United States | Fit: 100 | Tracker: saved
+Fit reasons: base score: 10; role family: backend_api; matched role signals:
+persisted classification; persisted primary role family; +6 primary role goal
+modifier: backend_api; exact concept match: automation via 'automation' (+8);
+exact concept match: etl via 'etl' (+8); exact concept match: python via
+'python' (+8); exact concept match: remote via 'remote' (+8); exact concept
+match: sql via 'sql' (+8); alias match: backend_api via 'backend engineer' (+6);
+alias match: data_engineering via 'pipelines' (+6); related concept match:
+qa_automation via automation (+3); profile preference boost: concept automation
+(+2); profile preference boost: concept etl (+2); profile preference boost:
+concept python (+2); profile preference boost: concept remote (+2); profile
+preference boost: concept sql (+2); profile preference boost: concept
+data_engineering (+2); knowledge score adjustment: +67; +4 boost: junior; +5
+boost: remote-friendly; role preference: preferred backend_api (+6); location
+alignment: us/canada okay, remote us, united states; required skill match:
+backend; remote match: profile prefers remote work; seniority alignment: junior;
++4 profile boost: remote work style; +6 profile boost: preferred role level
+junior; final score: 100
+Apply: https://careers.example.test/jobs/backend-15
+Link: user_reported_open | Checked: 2026-11-16T07:06:16+00:00 | Evidence:
+user_report
+Eligibility: needs_review | Risk: unknown
+Next: apply_manually
+
+Discovery 1 / job 11: Junior Software Engineer — LandOffer
+Role: software_engineering | Location: Remote - United States | Fit: 96 |
+Tracker: applied
+Fit reasons: base score: 10; role family: software_engineering; matched role
+signals: persisted classification; persisted primary role family; +4 primary
+role goal modifier: software_engineering; exact concept match: automation via
+'automation' (+8); exact concept match: python via 'python' (+8); exact concept
+match: remote via 'remote' (+8); exact concept match: sql via 'sql' (+8);
+related concept match: backend_api via automation (+3); related concept match:
+data_engineering via python (+3); related concept match: qa_automation via
+automation (+3); profile preference boost: concept automation (+2); profile
+preference boost: concept python (+2); profile preference boost: concept remote
+(+2); profile preference boost: concept sql (+2); knowledge score adjustment:
++49; +4 boost: junior; +5 boost: remote-friendly; location alignment: us/canada
+okay, remote us, united states; remote match: profile prefers remote work;
+seniority alignment: junior; +4 profile boost: remote work style; +6 profile
+boost: preferred role level junior; final score: 96
+Apply: https://www.indeed.com/viewjob?jk=42db7e8cf3438f49
+Link: unchecked | Checked: never | Evidence: none
+Eligibility: needs_review | Risk: unknown
+Notes: Tailored resume: local LandOffer resume.pdf | Follow-up:
+2026-11-20T22:04:10+00:00
+Preference reasons: ['role_family']
+Next: review_followup_or_assessment
+
+Discovery 3 / job 13: Associate Software Engineer (Full Stack) — Jamf
+Role: full_stack | Location: Remote - United States | Fit: 94 | Tracker:
+archived
+Fit reasons: base score: 10; role family: full_stack; matched role signals:
+persisted classification; persisted primary role family; +5 primary role goal
+modifier: full_stack; +1 secondary role goal modifier: software_engineering;
+exact concept match: automation via 'automation' (+8); exact concept match:
+python via 'python' (+8); exact concept match: remote via 'remote' (+8); exact
+concept match: sql via 'sql' (+8); related concept match: backend_api via
+automation (+3); related concept match: data_engineering via python (+3);
+related concept match: qa_automation via automation (+3); profile preference
+boost: concept automation (+2); profile preference boost: concept python (+2);
+profile preference boost: concept remote (+2); profile preference boost: concept
+sql (+2); knowledge score adjustment: +49; +6 boost: entry_level; +5 boost:
+remote-friendly; location alignment: us/canada okay, remote us, united states;
+remote match: profile prefers remote work; seniority alignment: entry_level; +4
+profile boost: remote work style; final score: 94
+Apply: https://www.jamf.com/about/careers/jobs/?gh_jid=6254227004
+Link: user_reported_dead | Checked: unknown | Evidence: legacy_tracker_note
+Eligibility: needs_review | Risk: unknown
+Notes: Application link is dead. | Follow-up: none
+Preference reasons: ['role_family']
+Next: review_discovery_evidence
+
+Discovery 2 / job 12: Software Engineer I — Mercury Insurance
+Role: software_engineering | Location: Remote - United States | Fit: 92 |
+Tracker: applied
+Fit reasons: base score: 10; role family: software_engineering; matched role
+signals: persisted classification; persisted primary role family; +4 primary
+role goal modifier: software_engineering; exact concept match: automation via
+'automation' (+8); exact concept match: python via 'python' (+8); exact concept
+match: remote via 'remote' (+8); exact concept match: sql via 'sql' (+8);
+related concept match: backend_api via automation (+3); related concept match:
+data_engineering via python (+3); related concept match: qa_automation via
+automation (+3); profile preference boost: concept automation (+2); profile
+preference boost: concept python (+2); profile preference boost: concept remote
+(+2); profile preference boost: concept sql (+2); knowledge score adjustment:
++49; +6 boost: entry_level; +5 boost: remote-friendly; location alignment:
+us/canada okay, remote us, united states; remote match: profile prefers remote
+work; seniority alignment: entry_level; +4 profile boost: remote work style;
+final score: 92
+Apply:
+https://careers-mercuryinsurance.icims.com/jobs/6943/software-engineer-i/job?in_
+iframe=1
+Link: unchecked | Checked: never | Evidence: none
+Eligibility: needs_review | Risk: unknown
+Notes: Tailored resume: local Mercury resume.pdf | Follow-up:
+2026-11-20T22:04:10+00:00
+Preference reasons: ['role_family']
+Next: review_followup_or_assessment
+
+Discovery 4 / job 14: Remote Coding Expertise for AI Training — Outlier
+Role: other | Location: Remote - United States | Fit: 85 | Tracker: applied
+Fit reasons: base score: 10; role family: other; matched role signals: persisted
+classification; persisted primary role family; +0 primary role goal modifier:
+other; exact concept match: automation via 'automation' (+8); exact concept
+match: python via 'python' (+8); exact concept match: remote via 'remote' (+8);
+exact concept match: sql via 'sql' (+8); related concept match: backend_api via
+automation (+3); related concept match: data_engineering via python (+3);
+related concept match: qa_automation via automation (+3); profile preference
+boost: concept automation (+2); profile preference boost: concept python (+2);
+profile preference boost: concept remote (+2); profile preference boost: concept
+sql (+2); knowledge score adjustment: +49; +5 boost: remote-friendly; role
+preference: preferred backend_api (+6); location alignment: us/canada okay,
+remote us, united states; remote match: profile prefers remote work; +4 profile
+boost: remote work style; final score: 85
+Apply: https://app.outlier.ai/opportunities/4487501005
+Link: unchecked | Checked: never | Evidence: none
+Eligibility: needs_review | Risk: unknown
+Notes: Previously applied. Technical assessment pending. | Follow-up:
+2026-11-20T22:04:11+00:00
+Next: review_followup_or_assessment

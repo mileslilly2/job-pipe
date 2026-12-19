@@ -15,6 +15,7 @@ from urllib.parse import urlsplit
 
 from . import db, discovery_index
 from .utils import now_iso
+from .models import SearchProfile
 
 STALE_DAYS = 7
 MAX_BYTES = 1_000_000
@@ -246,12 +247,79 @@ def _canonical_import_candidate(discovery_id: int) -> dict[str, str] | None:
     return None
 
 
+def _indexed_ats_candidate(discovery_id: int) -> dict[str, str] | None:
+    """Resolve a provider-observed identity only with matching configured provenance."""
+    from .catalog import source_identity_label
+    from .ingest import load_job_sources
+    from .utils import data_dir
+
+    path = data_dir() / "job_sources.yaml"
+    if not path.exists() or path.is_symlink():
+        return None
+    try:
+        sources = load_job_sources(path)
+    except (OSError, ValueError):
+        return None
+    with closing(db.connect(mode="ro")) as conn:
+        rows = conn.execute("""SELECT o.source_type,o.source_id,o.document_id,o.facts_json,
+            j.provider AS job_provider,j.external_id AS job_external_id
+            FROM job_observations o JOIN discovered_jobs d ON d.id=o.discovery_id
+            LEFT JOIN jobs j ON j.id=d.canonical_job_id
+            WHERE o.discovery_id=? AND o.private=0 AND o.authoritative=1
+              AND o.source_type IN ('greenhouse','lever')""", (discovery_id,)).fetchall()
+        conflicts = {r[0] for r in conn.execute("SELECT value FROM discovery_identity_conflicts WHERE kind='provider'")}
+    identities = set()
+    for row in rows:
+        try:
+            facts = json.loads(row["facts_json"])
+        except (TypeError, ValueError):
+            return None
+        if not isinstance(facts, dict):
+            return None
+        provider, external_id = row["source_type"], str(facts.get("external_id") or "")
+        if facts.get("provider") != provider or str(row["document_id"]) != external_id:
+            return None
+        if row["job_provider"] in {"greenhouse", "lever"} and (row["job_provider"], str(row["job_external_id"])) != (provider, external_id):
+            return None
+        if f"{provider}:{external_id}" in conflicts:
+            return None
+        if provider == "greenhouse" and not re.fullmatch(r"[0-9]{1,30}", external_id):
+            return None
+        if provider == "lever" and not re.fullmatch(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}", external_id):
+            return None
+        matched = [s for s in sources if s.provider.casefold() == provider
+                   and source_identity_label(s).casefold() == row["source_id"].casefold()]
+        if len(matched) != 1:
+            return None
+        token = str((matched[0].board_token if provider == "greenhouse" else matched[0].account) or "").strip()
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", token):
+            return None
+        identities.add((provider, token, external_id, row["source_id"]))
+    if len(identities) != 1:
+        return None
+    provider, token, external_id, source_id = identities.pop()
+    url = (f"https://boards-api.greenhouse.io/v1/boards/{token}/jobs/{external_id}?content=true"
+           if provider == "greenhouse" else f"https://api.lever.co/v0/postings/{token}/{external_id}?mode=json&include=content")
+    return {"provider": provider, "provider_job_id": external_id, "board": token, "url": url,
+            "source_id": source_id, "resolution": "trusted_indexed_ats_observation"}
+
+
 def verify_discovery(discovery_id: int, *, dry_run: bool = False,
-                     fetcher: Callable[[str], dict[str, Any]] | None = None) -> dict[str, Any]:
-    lead = discovery_index.get_discovery(discovery_id, include_private=True)
+                     fetcher: Callable[[str], dict[str, Any]] | None = None,
+                     include_private: bool = True) -> dict[str, Any]:
+    lead = discovery_index.get_discovery(discovery_id, include_private=include_private)
+    if include_private:
+        try:
+            public_lead = discovery_index.get_discovery(discovery_id, include_private=False)
+        except ValueError:
+            public_lead = {}
+    else:
+        public_lead = lead
     candidate = _candidate(lead)
     if candidate is None:
         candidate = _canonical_import_candidate(discovery_id)
+    if candidate is None:
+        candidate = _indexed_ats_candidate(discovery_id)
     if candidate is None:
         result = {"discovery_id": discovery_id, "status": "unresolved", "candidate_sources": [],
                   "evidence": {"reason": "No direct supported authoritative ATS reference"}}
@@ -264,16 +332,19 @@ def verify_discovery(discovery_id: int, *, dry_run: bool = False,
                 "evidence": {"reason": "Dry run preview only; no network request or state change was made"}}
     try:
         item = _get_json(candidate["url"], fetcher)
-        if candidate.get("resolution") == "trusted_canonical_import_and_source_registry":
-            returned_id = str(item.get("id") or "")
-            if returned_id != candidate["provider_job_id"]:
-                raise _ATSResponseError("provider_identity_mismatch")
+        if not isinstance(item, dict):
+            raise _ATSResponseError("invalid_payload")
+        returned_id = str(item.get("id") or "")
+        if returned_id != candidate["provider_job_id"]:
+            raise _ATSResponseError("provider_identity_mismatch")
         # Both public ATS lookups return a single posting object. A 404/absence is
         # not translated to closed: only explicit provider closure can do that.
         explicit_status = str(item.get("status") or item.get("state") or "").casefold()
         explicitly_closed = item.get("active") is False or explicit_status in {"closed", "archived", "inactive"}
         active = not explicitly_closed
         title = item.get("title") or item.get("text")
+        if active and (not isinstance(title, str) or not title.strip()):
+            raise _ATSResponseError("invalid_posting")
         company = _configured_employer(candidate["provider"], candidate["board"])
         reported_company = item.get("companyName") or item.get("company")
         description = item.get("content") or item.get("descriptionPlain") or item.get("description") or ""
@@ -298,8 +369,8 @@ def verify_discovery(discovery_id: int, *, dry_run: bool = False,
                  "remote": True if str(remote_type or "").casefold() == "remote" else False if str(remote_type or "").casefold() in {"hybrid", "onsite", "on-site"} else None,
                  "employment_type": categories.get("commitment"),
                  "salary_text": item.get("salaryRange") or item.get("salaryDescription"),
-                 "description": description, "source_url": item.get("absolute_url") or item.get("hostedUrl") or lead.get("source_url"),
-                 "apply_url": item.get("absolute_url") or item.get("applyUrl") or lead.get("apply_url")}
+                 "description": description, "source_url": item.get("absolute_url") or item.get("hostedUrl") or public_lead.get("source_url"),
+                 "apply_url": item.get("absolute_url") or item.get("applyUrl") or public_lead.get("apply_url")}
         if not company:
             result = {"discovery_id": discovery_id, "status": "candidate_match", "candidate_sources": [candidate],
                       "authoritative_source": {k: candidate[k] for k in ("provider", "provider_job_id", "board")},
@@ -351,17 +422,19 @@ def _record(result: dict[str, Any]) -> None:
             if facts:
                 provider = facts.get("provider")
                 board = (result.get("authoritative_source") or {}).get("board")
-                discovery_index.add_observation(
+                resolved_id, _ = discovery_index.add_observation(
                     conn, facts, source_type="authoritative_verification",
                     source_id=f"{provider}:{board}", document_id=str(facts.get("external_id")),
                     authoritative=True, outcome="accepted" if facts.get("availability") == "open" else None,
                     target_discovery_id=int(result["discovery_id"]))
+                result["discovery_id"] = resolved_id
                 linked = conn.execute("SELECT canonical_job_id FROM discovered_jobs WHERE id=?",
                                       (int(result["discovery_id"]),)).fetchone()
                 canonical_id = linked[0] if linked else None
                 if canonical_id:
                     canonical = conn.execute("SELECT provider,external_id FROM jobs WHERE id=?", (canonical_id,)).fetchone()
-                    if not canonical or (canonical["provider"], canonical["external_id"]) != (provider, str(facts.get("external_id"))):
+                    if not canonical or (canonical["provider"] != "manual" and
+                        (canonical["provider"], canonical["external_id"]) != (provider, str(facts.get("external_id")))):
                         raise ValueError("Verified provider identity conflicts with the linked canonical job")
                     updates = {key: facts[key] for key in (
                         "title", "company", "location", "remote_type", "employment_type", "salary_text",
@@ -384,6 +457,7 @@ def _record(result: dict[str, Any]) -> None:
 
 def status(discovery_id: int) -> dict[str, Any]:
     with closing(db.connect(mode="ro")) as conn:
+        discovery_id = discovery_index.resolve_id(conn, discovery_id, include_private=True)
         rows = conn.execute("SELECT * FROM discovery_verification_attempts WHERE discovery_id=? ORDER BY id DESC", (discovery_id,)).fetchall()
     if not rows:
         return {"discovery_id": discovery_id, "status": "unverified", "attempts": []}
@@ -415,7 +489,7 @@ def batch(limit: int = 20, offset: int = 0, *, dry_run: bool = False,
     # Snapshot IDs before processing; stable ID ordering prevents changing status
     # from shifting the candidate window during a resumable batch.
     with closing(db.connect(mode="ro")) as conn:
-        rows = conn.execute("SELECT id FROM discovered_jobs WHERE id>? ORDER BY id LIMIT ?", (offset, limit)).fetchall()
+        rows = conn.execute("SELECT id FROM discovered_jobs WHERE id>? AND id NOT IN (SELECT old_id FROM discovery_redirects) ORDER BY id LIMIT ?", (offset, limit)).fetchall()
     started = time.monotonic()
     items = []
     last_id = offset
@@ -425,6 +499,11 @@ def batch(limit: int = 20, offset: int = 0, *, dry_run: bool = False,
             deadline_exceeded = True
             break
         last_id = int(row[0])
+        current = status(last_id)
+        if not dry_run and current["status"] in {"verified_active", "verified_closed"} and not current.get("stale"):
+            items.append({"discovery_id": last_id, "status": current["status"], "reused": True,
+                          "verified_at": current.get("verified_at")})
+            continue
         items.append(verify_discovery(last_id, dry_run=dry_run))
     return {"items": items, "total": len(items), "next_cursor": last_id if rows else None,
             "deadline_exceeded": deadline_exceeded}
@@ -435,7 +514,8 @@ def evidence(discovery_id: int) -> dict[str, Any]:
     return {"discovery_id": discovery_id, "attempts": value.get("attempts", [])}
 
 
-def evaluate(discovery_id: int) -> dict[str, Any]:
+def evaluate(discovery_id: int, *, profile: SearchProfile | None = None, include_fit: bool = True) -> dict[str, Any]:
+    """Combine verification evidence, fit, eligibility, and readiness for review."""
     """Run the established eligibility, scoring and readiness services on evidence."""
     from . import services
     from .eligibility import assess_eligibility, load_applicant
@@ -463,6 +543,8 @@ def evaluate(discovery_id: int) -> dict[str, Any]:
     active = current.get("status") == "verified_active" and not current.get("stale", False)
     job = dict(lead)
     job.update(facts)
+    for key in ("title", "company", "description", "source_url"):
+        job.setdefault(key, "")
     requirements = extract_job_requirements(job)
     missing_requirements = []
     if not str(job.get("description") or "").strip():
@@ -474,7 +556,7 @@ def evaluate(discovery_id: int) -> dict[str, Any]:
     fit: dict[str, Any] | None = None
     if active:
         applicant, raw = load_applicant()
-        profile = services.selected_profile()
+        profile = profile or services.selected_profile()
         assessment = assess_eligibility(job, applicant, profile, raw)
         eligibility_result = assessment.model_dump()
         # Missing employer evidence cannot be interpreted as a pass, even if
@@ -484,10 +566,14 @@ def evaluate(discovery_id: int) -> dict[str, Any]:
             eligibility_result["missing_employer_information"] = list(dict.fromkeys(
                 [*eligibility_result["missing_employer_information"], *missing_requirements]))
             eligibility_result["recommended_next_action"] = "Clarify the missing authoritative job requirements before asserting eligibility."
-        from .learn import load_learned_weights
-        from .score import score_job_fit_v1
-        score, notes = score_job_fit_v1(job, learned_weights=load_learned_weights(), profile=profile)
-        fit = {"score": score, "notes": notes, "method": "canonical_jobpipe_scorer"}
+        if include_fit:
+            from .learn import load_learned_weights
+            from .score import score_job_fit_v1
+            canonical = lead.get("canonical_job_id")
+            scoring = services.scoring_job(db.get_job(canonical)) if canonical else {
+                **job, "primary_role_family": lead.get("role_family"), "canonical_seniority": lead.get("seniority")}
+            score, notes = score_job_fit_v1(scoring, learned_weights=load_learned_weights(), profile=profile)
+            fit = {"score": score, "notes": notes, "method": "canonical_jobpipe_scorer"}
 
     canonical_id = lead.get("canonical_job_id")
     if active and canonical_id:
@@ -520,36 +606,14 @@ def evaluate(discovery_id: int) -> dict[str, Any]:
 
 
 def shortlist(limit: int = 20, offset: int = 0, eligibility_status: str = "all") -> dict[str, Any]:
-    """Bounded deterministic shortlist using the canonical fit score."""
-    if not 1 <= limit <= 100 or not 0 <= offset <= 10000:
-        raise ValueError("limit must be 1..100 and offset 0..10000")
-    if eligibility_status not in {"all", "eligible", "ineligible", "needs_review"}:
-        raise ValueError("Invalid eligibility status")
-    with closing(db.connect(mode="ro")) as conn:
-        total = int(conn.execute("SELECT count(DISTINCT discovery_id) FROM discovery_verification_attempts").fetchone()[0])
-        rows = conn.execute("""SELECT discovery_id FROM (
-            SELECT discovery_id,id,ROW_NUMBER() OVER(PARTITION BY discovery_id ORDER BY id DESC) AS rank
-            FROM discovery_verification_attempts) WHERE rank=1 ORDER BY discovery_id LIMIT ? OFFSET ?""",
-                            (limit, offset)).fetchall()
-        verification_counts = {row[0]: row[1] for row in conn.execute("""SELECT status,count(*) FROM (
-            SELECT status,ROW_NUMBER() OVER(PARTITION BY discovery_id ORDER BY id DESC) AS rank
-            FROM discovery_verification_attempts) WHERE rank=1 GROUP BY status""")}
-    evaluated = [evaluate(int(row[0])) for row in rows]
-    eligible = [item for item in evaluated if eligibility_status == "all" or
-                (item.get("eligibility") or {}).get("status") == eligibility_status]
-    def order(item: dict[str, Any]) -> tuple[Any, ...]:
-        try:
-            observed = datetime.fromisoformat(str(item.get("verified_at") or "").replace("Z", "+00:00")).timestamp()
-        except (ValueError, OSError):
-            observed = 0.0
-        score = (item.get("fit") or {}).get("score")
-        return (not item["ready_for_human_review"], -(score if score is not None else -1), -observed, item["discovery_id"])
-    eligible.sort(key=order)
-    return {"items": eligible, "total": total, "limit": limit, "offset": offset,
-            "next_offset": offset + limit if offset + limit < total else None,
-            "diagnostics": {"evaluated": len(evaluated), "verified_active": verification_counts.get("verified_active", 0),
-                            "verified_closed": verification_counts.get("verified_closed", 0),
-                            "candidate_match": verification_counts.get("candidate_match", 0),
-                            "unresolved": verification_counts.get("unresolved", 0),
-                            "verification_error": verification_counts.get("verification_error", 0),
-                            "not_ready_on_page": sum(not i["ready_for_human_review"] for i in evaluated)}}
+    """Compatible public review endpoint, using the shared global fit ordering."""
+    from .shortlist import search
+    result = search(view="all", min_fit=0, max_risk=100, limit=limit, offset=offset,
+                    eligibility_status=eligibility_status)
+    items = []
+    for item in result["items"]:
+        evaluated = evaluate(item["discovery_id"])
+        items.append({**item, **evaluated, "fit": item["fit"], "application_url": item["application_url"],
+                      "next_action": evaluated["next_action"] if evaluated["verification_status"] == "verified_active" else item["next_action"]})
+    result["items"] = items
+    return result

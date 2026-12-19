@@ -1,3 +1,5 @@
+"""Deterministic role-family and seniority classification for saved postings."""
+
 from __future__ import annotations
 
 import re
@@ -46,8 +48,10 @@ def classify_job(job: Any) -> Classification:
 
 def classify_seniority(title: str) -> tuple[str, tuple[str, ...]]:
     text = _normal(title)
-    for level, signals in (("executive", ("vp", "vice president", "chief")), ("director", ("director",)), ("manager", ("manager",)), ("lead", ("lead",)), ("principal", ("principal",)), ("staff", ("staff",)), ("senior", ("senior", "sr")), ("junior", ("junior", "jr")), ("apprentice", ("apprentice",)), ("intern", ("intern",)), ("entry_level", ("entry level", "associate", "analyst i", "engineer i")), ("senior", ("engineer iii",)), ("mid", ("engineer ii",))):
+    for level, signals in (("executive", ("vp", "vice president", "chief")), ("director", ("director",)), ("manager", ("manager",)), ("lead", ("lead",)), ("principal", ("principal",)), ("staff", ("staff",)), ("senior", ("senior", "sr")), ("junior", ("junior", "jr")), ("apprentice", ("apprentice",)), ("intern", ("intern",)), ("entry_level", ("entry level", "analyst i", "engineer i")), ("senior", ("engineer iii",)), ("mid", ("engineer ii",))):
         if any(_has(text, item) for item in signals): return level, (f"title matched seniority token {next(item for item in signals if _has(text, item))!r}",)
+    if re.search(r"\bassociate\s+(?:(?:software|backend|front end|full stack|application|python)\s+)?(?:engineer|developer)\b", text):
+        return "entry_level", ("title identifies an associate engineering role",)
     if _has(text, "internship") or _has(text, "co op"):
         return "intern", ("title explicitly identifies an internship",)
     if _has(text, "new grad"):

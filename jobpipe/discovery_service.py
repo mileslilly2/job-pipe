@@ -124,13 +124,15 @@ def execute_ingest(sources: list[JobSource], profile: SearchProfile, run_id: int
             with closing(db.connect(mode="rw")) as conn, conn:
                 conn.execute("BEGIN IMMEDIATE")
                 if report.status == "success":
-                    from .discovery_index import add_observation, canonical_facts
+                    from .discovery_index import add_observation, canonical_facts, existing_job_for_import
                     profile_digest = hashlib.sha256(json.dumps(profile.model_dump(mode="json"), sort_keys=True).encode()).hexdigest()
                     filter_context = {"filter_profile": profile.name, "filter_profile_digest": profile_digest}
                     for job in report.accepted_jobs:
                         payload = job.model_dump() | {"source_id": report.label}
                         existing = conn.execute("SELECT id FROM jobs WHERE provider=? AND external_id=?",
                                                 (job.provider, job.external_id)).fetchone()
+                        if existing is None:
+                            existing = existing_job_for_import(conn, payload)
                         job_id = db.insert_job(payload, review_status="new", connection=conn)
                         canonical = dict(conn.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone())
                         classification = conn.execute("SELECT * FROM job_classifications WHERE job_id=?", (job_id,)).fetchone()

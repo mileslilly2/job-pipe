@@ -223,6 +223,7 @@ def assess_eligibility(job: Any, applicant: ApplicantFacts,
     # benefit or a foreign office named elsewhere cannot authorize US remote work.
     clauses = [s.strip() for s in re.split(r"[\n;]|(?<=[.!?])\s+", description) if s.strip()]
     hiring_clauses = [s for s in clauses if re.search(
+        r"(?:role that can be held.{0,100}\bor remotely in\b)|"
         r"(?:this (?:role|position).{0,50}(?:remote|based|hybrid|on.?site)|"
         r"(?:must|need to|required to) (?:be (?:based|located|resident|in\b)|reside|live)|"
         r"(?:remote (?:role|position|work|within|in|from|anywhere|worldwide|[-–]))|"
@@ -231,6 +232,9 @@ def assess_eligibility(job: Any, applicant: ApplicantFacts,
     geo = " ".join([location, str(job.get("remote_type") or ""), *title_regions, *hiring_clauses])
     countries = _countries(geo)
     states = _states(geo)
+    if any(re.search(r"role that can be held.{0,100}\bor remotely in the United States\b", s, re.I) for s in hiring_clauses):
+        # Office hubs are alternatives, not restrictions on the explicit remote option.
+        states = _states(" ".join(hiring_clauses))
     # A bare CA/IN/etc. can also be a country code. Do not manufacture US
     # geography from abbreviations without country or spelled-out state evidence.
     explicit_state = any(name not in {"Georgia", "Washington"}
@@ -241,7 +245,7 @@ def assess_eligibility(job: Any, applicant: ApplicantFacts,
     # Known US cities only; unknown cities require employer confirmation.
     if re.search(r"\b(?:san francisco|new york city|boston|austin|seattle|pittsburgh)\b", location, re.I):
         countries.add("US")
-    remote = bool(re.search(r"\bremote\b|work from home|work remotely", geo, re.I))
+    remote = bool(re.search(r"\bremote\b|work from home|work remotely|remotely in", geo, re.I))
     hybrid = bool(re.search(r"\bhybrid\b", geo, re.I))
     onsite = bool(re.search(r"on.?site|in.office", geo, re.I))
     worldwide = bool(re.search(r"worldwide|globally|anywhere in the world", geo, re.I)) or (

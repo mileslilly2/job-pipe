@@ -1,3 +1,5 @@
+"""SQLite schema, additive initialization, and persistence helpers for Job-Pipe."""
+
 from __future__ import annotations
 
 import csv
@@ -201,6 +203,8 @@ def init_database(path: Path | None = None) -> None:
     with connect(path) as conn:
         conn.executescript("BEGIN IMMEDIATE;\n" + SCHEMA)
         conn.executescript(APPLICATION_EXECUTION_SCHEMA)
+        from .workflow_runs import SCHEMA as WORKFLOW_SCHEMA
+        conn.executescript(WORKFLOW_SCHEMA)
         _migrate_jobs(conn)
         _migrate_job_analysis(conn)
         _migrate_source_run_stats(conn)
@@ -329,6 +333,12 @@ def insert_job(data: dict[str, Any], review_status: str | None = None, *, connec
         if connection is None:
             with conn:
                 return insert_job(data, review_status, connection=conn)
+        from .discovery_index import existing_job_for_import
+        exact = conn.execute("SELECT id FROM jobs WHERE provider=? AND external_id=?", (provider, external_id)).fetchone()
+        reused = existing_job_for_import(conn, data) if exact is None else None
+        if reused is not None:
+            original = conn.execute("SELECT provider,external_id FROM jobs WHERE id=?", (reused,)).fetchone()
+            payload.update(provider=original[0], external_id=original[1])
         cur = conn.execute(
             """
             INSERT INTO jobs (
@@ -363,7 +373,7 @@ def insert_job(data: dict[str, Any], review_status: str | None = None, *, connec
         )
         row = conn.execute(
             "SELECT id FROM jobs WHERE provider = ? AND external_id = ?",
-            (provider, external_id),
+            (payload["provider"], payload["external_id"]),
         ).fetchone()
         job_id = int(row["id"] if row else cur.lastrowid)
         conn.execute(
@@ -382,6 +392,9 @@ def insert_job(data: dict[str, Any], review_status: str | None = None, *, connec
         canonical = dict(conn.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone())
         facts = canonical_facts(canonical)
         add_observation(conn, facts, source_type="canonical_import", source_id=canonical.get("source_id") or "canonical:unattributed", document_id=str(job_id), canonical_job_id=job_id)
+        if reused is not None:
+            add_observation(conn, canonical_facts(data), source_type="manual_import" if provider == "manual" else "canonical_import",
+                source_id=data.get("source_id") or "manual:url", document_id=f"{provider}:{external_id}", canonical_job_id=job_id)
     return job_id
 
 

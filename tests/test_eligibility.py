@@ -1,3 +1,5 @@
+"""Regression coverage for evidence-based eligibility and hiring-scope decisions."""
+
 from dataclasses import asdict
 from pathlib import Path
 
@@ -28,6 +30,17 @@ def assess(location="Remote - US", description="Python APIs and automated testin
                                "description": description, **fields}, facts or applicant(),
                               SearchProfile(name="fixture", preferred_locations=["remote us"],
                                             allowed_locations=["canada"], preferred_work_styles=["remote", "hybrid"]))
+
+
+def test_explicit_nationwide_remote_alternative_does_not_restrict_to_office_states():
+    text = "This is a full-time role that can be held from one of our US hubs or remotely in the United States."
+    result = assess(location="San Francisco, CA • New York, NY • United States", description=text,
+                    facts=applicant(residence_state=fact("WV")))
+    assert result.checks["location"].status == "eligible"
+    assert result.location_scope == "remote_us"
+    restricted = assess(location="San Francisco, CA • United States", description=text + " Remote work is not available in California.",
+                        facts=applicant(residence_state=fact("CA")))
+    assert restricted.checks["location"].status != "eligible"
 
 
 @pytest.mark.parametrize("expression,minimum,maximum,preferred,upper_open", [
@@ -64,9 +77,9 @@ def test_new_graduate_role_is_not_an_internship():
 
 
 @pytest.mark.parametrize("title,seniority", [("Senior Software Engineer", "senior"),
-    ("Junior Software Engineer", "junior"), ("Software Engineering Intern", "internship"),
+    ("Junior Software Engineer", "unknown"), ("Software Engineering Intern", "unknown"),
     ("Software Engineer", "senior")])
-def test_requirement_seniority_does_not_leak_from_internship_program(title, seniority):
+def test_conflicting_title_seniority_and_experience_stays_unknown(title, seniority):
     job = {"title": title, "description": "Company benefits include an internship program. Minimum 6 years of professional experience."}
     result = extract_job_requirements(job)
     assert result.seniority == seniority

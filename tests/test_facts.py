@@ -1,7 +1,12 @@
+"""Regression coverage for deterministic fact extraction and conflict handling."""
+
 import pytest
 
 from jobpipe.catalog import load_search_profile
-from jobpipe.facts import build_fact_report, classify_seniority, extract_experience_min_years, extract_job_facts
+from jobpipe.classification import classify_seniority as classify_title_seniority
+from jobpipe.experience import extract_experience_requirements
+from jobpipe.facts import (build_fact_report, classify_role_family, classify_seniority,
+                           extract_experience_min_years, extract_job_facts)
 from jobpipe.models import ParsedJob, SearchProfile
 from jobpipe.score import score_job_fit_v1
 
@@ -83,3 +88,54 @@ def test_stripe_backend_role_does_not_get_junior_alignment_from_ambiguous_range(
 ])
 def test_seniority_uses_explicit_level_or_unambiguous_experience(title, description, expected) -> None:
     assert classify_seniority({"title": title, "description": description})[0] == expected
+
+
+def test_missing_seniority_stays_unknown_and_associate_comparison_is_not_entry() -> None:
+    job = {
+        "title": "Professional Services Technical Architect - West",
+        "description": "You will work more independently than an associate consultant. Python and APIs are useful.",
+    }
+    assert classify_seniority(job)[0] == "unknown"
+    assert classify_title_seniority(job["title"])[0] == "unknown"
+    assert classify_title_seniority("Associate Software Engineer")[0] == "entry_level"
+
+
+def test_architect_role_requires_direct_development_evidence() -> None:
+    technical_only = {
+        "title": "Technical Architect",
+        "description": "Professional Services supports customers using Python, APIs, Terraform, and Git.",
+    }
+    hands_on = {
+        "title": "Technical Architect",
+        "description": "This role requires writing production code and testing software as a core responsibility.",
+    }
+    family, evidence, _ = classify_role_family(technical_only)
+    assert family == "unknown"
+    assert any("architect" in item.casefold() for item in evidence)
+    family, evidence, _ = classify_role_family(hands_on)
+    assert family == "software_engineer"
+    assert any("explicit software-development duty" in item for item in evidence)
+    assert classify_seniority(hands_on)[0] == "unknown"
+
+
+def test_figma_experience_preference_and_required_minimum_are_distinguished() -> None:
+    description = (
+        "Required: 4+ years of professional Software Engineering experience shipping user-facing features or products.\n"
+        "While it’s not required, it’s an added plus if you also have:\n"
+        "2+ years of experience in a technical lead role, especially across multiple teams."
+    )
+    requirements = extract_experience_requirements(description)
+    required = next(item for item in requirements if item.minimum == 4)
+    optional_lead = next(item for item in requirements if item.minimum == 2)
+    assert not required.preferred and not required.ambiguous
+    assert optional_lead.preferred
+    assert classify_seniority({"title": "Software Engineer - C++", "description": description})[0] == "mid"
+
+
+def test_explicit_junior_title_conflicting_with_mandatory_experience_is_unknown() -> None:
+    level, evidence = classify_seniority({
+        "title": "Junior Software Engineer",
+        "description": "Required qualifications: 8+ years of software engineering experience.",
+    })
+    assert level == "unknown"
+    assert any("conflicting mandatory experience evidence" in item for item in evidence)

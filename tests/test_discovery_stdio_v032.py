@@ -114,7 +114,7 @@ inbox.GmailProvider = Fake
 
     async def run():
         async with client("--enable-ingest") as session:
-            assert len((await session.list_tools()).tools) == 32
+            assert len((await session.list_tools()).tools) == 39
             await call(session, "sync_job_inbox", error="permission_denied")
             await call(session, "list_inbox_events", error="permission_denied")
             await call(session, "promote_discovered_job", {"discovery_id": 1}, error="permission_denied")

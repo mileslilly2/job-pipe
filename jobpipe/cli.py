@@ -1,3 +1,5 @@
+"""Typer commands for local discovery, review, packaging, and application tracking."""
+
 from __future__ import annotations
 
 from collections import Counter
@@ -58,11 +60,14 @@ from .utils import data_dir, ensure_dir, load_json, load_yaml, output_dir, packa
 app = typer.Typer(help="Application cockpit for repetitive job applications.")
 from .applicant_cli import app as applicant_app
 app.add_typer(applicant_app, name="applicant")
-from .discovery_cli import discovery_app, inbox_app
+from .discovery_cli import discovery_app, discoveries_app, inbox_app
 app.add_typer(discovery_app, name="discovery")
+app.add_typer(discoveries_app, name="discoveries")
 app.add_typer(inbox_app, name="inbox")
 execution_app = typer.Typer(help="Supervised, human-reviewed application execution.")
 app.add_typer(execution_app, name="application-execution")
+from .workflow_cli import app as workflow_app
+app.add_typer(workflow_app, name="workflow")
 
 @app.command("classification-audit")
 def classification_audit(sample: Path = typer.Option(Path("diagnostics/false_negative_review.md"), "--sample"), gold: Path = typer.Option(Path("tests/fixtures/classification_gold.yaml"), "--gold"), output: Path = typer.Option(Path("diagnostics/classification_audit.json"), "--output")) -> None:
@@ -134,8 +139,6 @@ def _ensure_workspace() -> None:
     init_database()
     for src, dst in _package_assets():
         if dst.exists():
-            if dst.name == "job_sources.yaml" and dst.read_text(encoding="utf-8").strip() in {"", "[]"}:
-                dst.write_text(src.read_text(encoding="utf-8"), encoding="utf-8")
             continue
         dst.write_text(src.read_text(encoding="utf-8"), encoding="utf-8")
 
@@ -702,25 +705,18 @@ def analyze(job_id: int) -> None:
 
 
 @app.command("shortlist")
-def shortlist(min_fit: int = 70, max_risk: int = 40, limit: int = 20) -> None:
-    rows = shortlist_jobs(min_fit, max_risk, limit)
-    table = Table(title="Shortlist")
-    for column in ["ID", "Title", "Role", "Seniority", "Fit", "Risk", "Qual", "Rec", "Reason", "Status"]:
-        table.add_column(column)
-    for row in rows:
-        table.add_row(
-            str(row["id"]),
-            row["title"] or "",
-            row["role_type"] or "",
-            row["seniority_level"] or "",
-            str(row["fit_score"] or 0),
-            str(row["risk_score"] or 0),
-            str(row["quality_score"] or 0),
-            row["recommendation"] or "",
-            row["skip_reason"] or "",
-            row["status"] or "",
-        )
-    console.print(table)
+def shortlist(min_fit: int = 70, max_risk: int = 40, limit: int = 20,
+              view: str = typer.Option("next", "--view", help="next, review, followups, or all"),
+              offset: int = 0, as_json: bool = typer.Option(False, "--json")) -> None:
+    """Render a ranked discovery view; this command only reads workspace state."""
+    from . import shortlist as ranked
+    from .discovery_cli import _run
+    result = _run(ranked.search, view=view, min_fit=min_fit, max_risk=max_risk, limit=limit,
+                  offset=offset, include_private=True)
+    if as_json:
+        typer.echo(json.dumps(result, ensure_ascii=False, indent=2))
+    else:
+        ranked.render(result)
 
 
 @app.command("score-breakdown")
@@ -899,7 +895,7 @@ def execution_answer(session_id: str, field: list[str] = typer.Option(..., "--fi
             if choice not in {"yes", "no"}:
                 raise typer.BadParameter("Enter yes or no for a checkbox choice")
             answers[key] = choice == "yes"
-        elif item.get("type") in {"radio", "select-one"}:
+        elif item.get("type") in {"radio", "select-one", "combobox"}:
             typer.echo(f"Choices: {[option.get('label') or option.get('value') for option in item.get('options', [])]}")
             answers[key] = input(f"Enter explicit choice for {key}: ")
         else:
