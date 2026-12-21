@@ -1,3 +1,50 @@
+"""Build a point-in-time analytics view of the job-search pipeline.
+
+The report combines stored jobs and applications with the active search profile,
+learned scoring weights, follow-up state, and application-package file existence.
+Jobs are decorated once with normalized role families, displayed fit scores,
+workflow state, and package availability before the job-based aggregates are
+calculated. Application counts and due follow-ups are queried separately. This
+module performs no explicit writes or outbound actions.
+
+Public interface
+----------------
+``HIGH_FIT_THRESHOLD`` (70) is the default fit-score cutoff in score points, and
+``TOP_LIMIT`` (10) is the default maximum number of apply candidates.
+``AnalyticsReport`` is the structured result, and ``build_analytics_report`` is
+its public constructor. All other callables are internal helpers.
+
+Units, assumptions, and invariants
+----------------------------------
+* Scores are numeric fit-score points. Average scores are rounded to one decimal
+  place; saved and applied rates are fractions from 0 to 1 (not percentages),
+  rounded to three decimal places. Other summary values are counts.
+* ``generated_at`` is a UTC ISO-8601 timestamp with whole-second precision.
+  Application day and week boundaries instead use the local timezone; weeks
+  start on Monday. Counts include applied rows rather than distinct job IDs,
+  and the week count has no explicit upper date bound.
+* Active jobs exclude rejected, skipped, archived, and ignored display statuses.
+  Apply candidates additionally exclude applied jobs and ``skip``
+  recommendations. High fit means active with a score greater than or equal to
+  the threshold.
+* ``top_limit`` applies only to ``top_apply_today`` and is assumed to be a
+  nonnegative integer; it is passed directly to list slicing. Role-family and
+  source leaderboards and skip reasons are capped at 10; role-family rates are
+  not capped. Role-family high-fit counts always use ``HIGH_FIT_THRESHOLD``,
+  even when the report is built with a different threshold.
+* A package is considered present when any of the job, fit, tailored-resume,
+  cover-note, or apply Markdown files exists.
+
+Material error behavior
+-----------------------
+Missing or invalid application timestamps are excluded from daily and weekly
+counts. Naive timestamps are interpreted as UTC, and a trailing ``Z`` is accepted
+as UTC. Only ``ValueError`` from ISO timestamp parsing is suppressed here. This
+module does not catch errors raised by profile, weight, JSON, scoring, database,
+or package-path dependencies, so those errors abort report construction rather
+than producing a partial report.
+"""
+
 from __future__ import annotations
 
 from collections import Counter, defaultdict
@@ -18,6 +65,38 @@ TOP_LIMIT = 10
 
 @dataclass(frozen=True)
 class AnalyticsReport:
+    """Frozen report payload with summary values and dictionary-based rows.
+
+    Attributes:
+        generated_at: UTC report-generation time in ISO-8601 format.
+        summary: Integer counts. ``applications_today`` and
+            ``applications_this_week`` count parsable applied rows in their
+            respective local-date periods. ``saved_not_packaged`` requires a
+            ``saved`` review status and no package; ``packaged_not_applied``
+            requires a package and a display status other than ``applied``.
+            ``followups_due`` is the number of rows returned by a query with a
+            1000-row limit. ``high_fit_jobs`` applies the inclusive threshold
+            and active-status filter, ``active_jobs`` counts active statuses,
+            and ``goal_satisfying_jobs`` requires a positive goal-specific
+            score modifier.
+        current_goal: The active profile's ``active_goal`` value, which may be
+            ``None``.
+        top_apply_today: Ranked actionable jobs with keys ``id``, ``company``,
+            ``title``, ``role_type``, ``seniority_level``, ``score``,
+            ``recommendation``, ``status``, ``has_package``, ``apply_url``, and
+            ``source``.
+        top_role_families_by_score: Up to 10 dictionaries with ``role_family``,
+            ``count``, ``average_score``, and ``high_fit_count``.
+        top_sources_by_high_fit_jobs: Up to 10 dictionaries with ``source``,
+            ``count``, and ``average_score`` for high-fit active jobs.
+        skip_reasons: Up to 10 ``reason``/``count`` dictionaries, ordered by
+            descending frequency.
+        role_family_rates: Per-family ``role_family``, ``total``,
+            ``saved_count``, ``applied_count``, ``saved_rate``, and
+            ``applied_rate`` dictionaries, ordered by descending total and then
+            family name.
+    """
+
     generated_at: str
     summary: dict[str, int]
     current_goal: str | None = None
@@ -29,11 +108,33 @@ class AnalyticsReport:
 
 
 def build_analytics_report(*, high_fit_threshold: int = HIGH_FIT_THRESHOLD, top_limit: int = TOP_LIMIT) -> AnalyticsReport:
+    """Load current pipeline state and return an :class:`AnalyticsReport`.
+
+    Args:
+        high_fit_threshold: Inclusive active-job fit-score cutoff in points for
+            the summary and source leaderboard. Role-family high-fit counts use
+            the module default instead.
+        top_limit: Maximum number of records in ``top_apply_today``. Slicing
+            semantics are used as supplied; no validation or coercion is done.
+
+    Returns:
+        A report whose job aggregates share one decorated job snapshot.
+
+    Raises:
+        Exception: Dependency and data-access errors are not caught. Missing or
+            malformed ISO application timestamps are the exception: those rows
+            do not contribute to either application-period count.
+    """
+
     profile = load_search_profile()
+    # 1. Decorate once so all job aggregates use consistent scores and states.
     jobs = _decorate_jobs(list_jobs(), profile=profile)
+
+    # 2. Use local calendar dates so daily and Monday-based weekly counts align.
     today = datetime.now().astimezone().date()
     week_start = today - timedelta(days=today.weekday())
 
+    # 3. Parse first, then convert to local time before assigning a count period.
     applications = fetch_all("SELECT job_id, status, applied_at FROM applications WHERE status = 'applied'")
     applications_today = 0
     applications_this_week = 0
@@ -71,6 +172,17 @@ def build_analytics_report(*, high_fit_threshold: int = HIGH_FIT_THRESHOLD, top_
 
 
 def _decorate_jobs(rows, *, profile=None) -> list[dict[str, Any]]:
+    """Copy job rows and add the derived fields consumed by report aggregates.
+
+    Learned weights and the profile are resolved once for comparable scoring.
+    Each output dictionary adds decoded secondary role families, displayed
+    ``score`` and ``score_notes``, ``goal_modifier``, ``display_status``,
+    ``has_package``, and ``bucket``. A nonblank primary role type is normalized
+    and also exposed as ``primary_role_family``; a blank one is left unchanged.
+    Input rows are not mutated, and package presence is based on file existence
+    rather than application status.
+    """
+
     learned_weights = load_learned_weights()
     profile = profile or load_search_profile()
     jobs: list[dict[str, Any]] = []
@@ -95,6 +207,17 @@ def _decorate_jobs(rows, *, profile=None) -> list[dict[str, Any]]:
 
 
 def _top_apply_candidates(jobs: list[dict[str, Any]], *, top_limit: int) -> list[dict[str, Any]]:
+    """Return at most ``top_limit`` actionable jobs in application priority order.
+
+    Ordering is descending fit score, packaged before other statuses, ascending
+    risk score, descending quality score, lexicographically ascending discovery
+    timestamp string, then ascending job ID. Output keys are ``id``, ``company``,
+    ``title``, ``role_type``, ``seniority_level``, ``score``,
+    ``recommendation``, ``status``, ``has_package``, ``apply_url``, and
+    ``source``. The apply URL prefers
+    ``apply_url`` over ``source_url``.
+    """
+
     candidates = [job for job in jobs if _is_actionable(job)]
     ranked = sorted(
         candidates,
@@ -126,6 +249,14 @@ def _top_apply_candidates(jobs: list[dict[str, Any]], *, top_limit: int) -> list
 
 
 def _top_role_families_by_score(jobs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Rank known role families by mean fit score and return the first 10.
+
+    Blank and ``unknown`` families are excluded. Each job contributes equally to
+    the arithmetic mean. Ties are resolved by high-fit count, total count, and
+    family name. High-fit counts include active jobs only and use
+    ``HIGH_FIT_THRESHOLD`` rather than a report-specific threshold.
+    """
+
     grouped: dict[str, list[int]] = defaultdict(list)
     for job in jobs:
         family = str(job.get('role_type') or '').strip()
@@ -148,6 +279,12 @@ def _top_role_families_by_score(jobs: list[dict[str, Any]]) -> list[dict[str, An
 
 
 def _top_sources_by_high_fit_jobs(jobs: list[dict[str, Any]], *, high_fit_threshold: int) -> list[dict[str, Any]]:
+    """Return up to 10 source labels ranked by high-fit active-job volume.
+
+    Sources are ``provider / company`` labels. Average fit score and then source
+    name break count ties; the average covers only the included high-fit jobs.
+    """
+
     grouped: dict[str, list[int]] = defaultdict(list)
     for job in jobs:
         if not _is_high_fit_active(job, high_fit_threshold):
@@ -169,6 +306,8 @@ def _top_sources_by_high_fit_jobs(jobs: list[dict[str, Any]], *, high_fit_thresh
 
 
 def _skip_reasons(jobs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Count nonblank skip reasons and return the 10 most frequent values."""
+
     counter = Counter()
     for job in jobs:
         reason = str(job.get('skip_reason') or '').strip()
@@ -178,6 +317,14 @@ def _skip_reasons(jobs: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def _role_family_rates(jobs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Return uncapped saved and applied fractions for each known role family.
+
+    The denominator is all jobs in the family, including inactive jobs. Only an
+    exact ``saved`` or ``applied`` display status increments the corresponding
+    numerator. Blank and ``unknown`` families are excluded; rates are rounded to
+    three decimal places and sorted by descending total, then family name.
+    """
+
     grouped: dict[str, dict[str, int]] = defaultdict(lambda: {'total': 0, 'saved': 0, 'applied': 0})
     for job in jobs:
         family = str(job.get('role_type') or '').strip() or 'unknown'
@@ -226,6 +373,13 @@ def _is_active_job(job: dict[str, Any]) -> bool:
 
 
 def _display_status(job: dict[str, Any]) -> str:
+    """Resolve display status, preferring recognized application statuses.
+
+    Terminal/progress statuses and then assessment statuses take precedence over
+    review status. Otherwise the first nonblank normalized value is used, with
+    ``new`` as the fallback.
+    """
+
     application_status = str(job.get('status') or '').strip().lower()
     review_status = str(job.get('review_status') or '').strip().lower()
     if application_status in {'applied', 'rejected', 'interview', 'offer', 'archived', 'ignored'}:
@@ -259,12 +413,22 @@ def _job_bucket(job: dict[str, Any]) -> str:
 
 
 def _source_label(job: dict[str, Any]) -> str:
+    """Return ``provider / company`` with manual/unknown-company fallbacks."""
+
     provider = str(job.get('provider') or 'manual').strip() or 'manual'
     company = str(job.get('company') or 'unknown company').strip() or 'unknown company'
     return f'{provider} / {company}'
 
 
 def _parse_timestamp(value: str | None) -> datetime | None:
+    """Parse an ISO timestamp, returning ``None`` for missing/invalid strings.
+
+    A trailing ``Z`` denotes UTC; a timestamp without timezone information is
+    also assigned UTC. Aware timestamps retain their original offset until the
+    caller converts them. Non-string inputs and errors other than ``ValueError``
+    from ISO parsing are not handled.
+    """
+
     if not value:
         return None
     try:

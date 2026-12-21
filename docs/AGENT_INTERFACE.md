@@ -4,9 +4,13 @@ Extraction audit and reprocessing are local inbox CLI operations. They do not
 grant MCP clients Gmail access or an indirect write capability; existing discovery
 permissions and public/private search boundaries continue to apply.
 
-Job-Pipe provides thirty-two local MCP tools over stdio. An agent discovers tools and
-exchanges structured data without reading Python source, issuing SQL, or parsing
-terminal tables. Job-Pipe supplies tools; it does not run an LLM.
+Job-Pipe provides 49 local MCP tools over stdio: 32 core tools documented below,
+8 persistent workflow operations documented in
+[agent workflows](agent-workflows.md), and 9 supervised Greenhouse execution
+operations documented in [application execution](APPLICATION_EXECUTION.md). An
+agent discovers tools and exchanges structured data without reading Python source,
+issuing SQL, or parsing terminal tables. Job-Pipe supplies tools; it does not run
+an LLM.
 
 ## Installation and launch
 
@@ -43,7 +47,7 @@ structured answers and detailed eligibility evidence. It is also required for
 `--enable-applicant-fact-proposals` additionally authorizes unverified proposals;
 it never confirms them. Job-only clients retain ordinary local job searches.
 `manage_applicant_facts` is trusted local CLI authority, not an MCP tool/flag.
-See [Applicant profile and readiness](APPLICANT_PROFILE.md) for the complete model,
+See [Applicant profile, eligibility, and readiness](ARCHITECTURE.md#applicant-profile-eligibility-and-readiness) for the complete model,
 import, correction, confirmation, privacy and agent-portability workflow.
 
 The workspace defaults to the startup working directory. An explicit workspace
@@ -286,10 +290,15 @@ Running/aborted measurements are excluded. CLI history reporting remains availab
 
 ## Permissions and write behavior
 
-All thirty-two tools remain discoverable in every mode. Default mode rejects
-network trials, ingestion and local writes with `permission_denied` before
-database/network access, and additionally rejects applicant reads/proposals.
-Section filtering applies to profile values and provenance. Tool arguments
+All 32 core tools remain discoverable in every mode, though calls still check
+capabilities. Identified application execution tools are listed only when their
+required flags are enabled: seven with `--enable-application-execution`, and
+`application_execution_submit` / `application_execution_inspect_confirmation`
+only with both execution and submission flags. `submit_authorized_applications`
+likewise requires both flags. Default mode rejects network trials, ingestion and
+local writes with `permission_denied` before database/network access, and
+additionally rejects applicant reads/proposals. Section filtering applies to
+profile values and provenance. Tool arguments
 cannot grant capabilities. `--enable-local-writes` authorizes only saving an
 existing review record and preparing its local application bundle.
 
@@ -443,8 +452,7 @@ is mocked through a test-process import; production has no fixture or arbitrary
 endpoint flag. Five synthetic eligible packages validate mechanics and are
 reported separately from live opportunity counts.
 
-The dated live-source investigation, two-source opt-in proposal, and separate
-disabled research catalog are linked from [source health](source-health.md).
-Public measurements for the separately labeled cohorts are in
-[source-discovery-v0.3.0.json](source-discovery-v0.3.0.json); synthetic acceptance
-results remain separate from live opportunity counts.
+The dated live-source investigation, two-source opt-in proposal, separate
+disabled research catalog, and public cohort measurements are separate from
+this guide; synthetic acceptance results remain separate from live opportunity
+counts.

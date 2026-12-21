@@ -1,7 +1,83 @@
 """Evidence-based application eligibility, independent of canonical fit scoring.
 
-This is a conservative assessment of stated constraints, not certification of
-every possible employer rule, continued availability, or hiring suitability.
+Purpose
+-------
+Assess whether a posting's *stated* requirements are compatible with
+*verified* applicant facts. Eligibility answers "can this application
+proceed?" rather than "is this a good match?"; canonical fit scoring is a
+separate concern. This is a conservative assessment of stated constraints,
+not certification of every possible employer rule, continued availability, or
+hiring suitability.
+
+Public contract
+---------------
+Types:
+- ``EligibilityStatus``: ``"eligible"``, ``"ineligible"`` or
+  ``"needs_review"``.
+- ``VerifiedFact[T]``: a typed value plus ``verified`` and non-empty
+  ``evidence``. The evaluator ignores the value until ``verified`` is true.
+- ``Authorization``: one country's work-authorization claim, with optional
+  ``authorized``/``sponsorship_required`` flags and evidence.
+- ``ApplicantFacts``: the complete verified/unknown applicant input. At most
+  one authorization per country is allowed; experience values must be finite
+  and non-negative.
+- ``Check``: one named decision with status, evidence, concerns and the
+  applicant fact keys that could resolve an information gap.
+- ``Assessment``: aggregate status, per-check decisions, de-duplicated
+  evidence/concerns, missing applicant/employer information, the recommended
+  next action, location scope, hiring countries, extracted experience
+  requirements, and profile revision/fingerprint metadata.
+
+Functions:
+- ``load_applicant(name=None)``: uses the active applicant-profile snapshot
+  when available, otherwise loads a registered legacy profile by *name only*.
+- ``assess_eligibility(job, applicant, profile=None, candidate=None)``:
+  evaluates a canonical or in-memory job and returns an ``Assessment``.
+
+Inputs and outputs
+------------------
+``job`` may be a mapping or a model exposing ``model_dump()``; ``description``
+falls back to ``raw_text`` and absent fields become empty strings. ``profile``
+defaults to the local search profile. ``candidate`` optionally supplies
+profile revision, attested experience ranges, language record ids,
+authorization restrictions, dealbreakers and conflicting fact keys.
+
+Decision invariants
+-------------------
+1. Only verified facts can prove or disprove a requirement. Unknown facts
+   produce ``needs_review`` with an applicant gap, never an implicit pass.
+2. Missing or ambiguous employer wording produces ``needs_review`` with an
+   employer gap, never an invented rule.
+3. The aggregate is ``ineligible`` if any check is ineligible, otherwise
+   ``needs_review`` if any check needs review, otherwise ``eligible``.
+4. Conflicting applicant facts downgrade only an otherwise ``eligible`` check
+   to ``needs_review``; they never erase an independently proved ineligible
+   result.
+5. Evaluation performs no writes and no network calls. It may read the local
+   search profile when one is not supplied.
+
+Units and thresholds
+--------------------
+- Experience values are years (finite, non-negative floats). Extracted
+  minimum/maximum bounds are numeric years; open-ended upper bounds do not
+  create an upper-bound conflict, and alternatives such as "or equivalent"
+  cannot establish a mandatory numeric conflict by themselves.
+- Graduation years are four-digit values 2020-2099; a year range contributes
+  each year only when its span is 0-10 years.
+- Country codes are ISO-3166 alpha-2 uppercase strings; US state names are
+  matched case-insensitively while two-letter state codes are case-sensitive.
+- Evidence strings are 1-2000 characters.
+- ``configuration_fingerprint`` is the SHA-256 of the sorted search-profile
+  dump; ``profile_revision`` defaults to 0.
+
+State effects and error handling
+--------------------------------
+``load_applicant`` consults the active applicant-profile state or a legacy
+YAML file under the data directory's ``profiles`` folder. It rejects
+path-like names, missing/unsafe files (including symlinks) and non-mapping
+YAML with ``ValueError``. Schema violations surface as Pydantic validation
+errors. Evaluating an incomplete posting or applicant does not raise: the
+gap is recorded and the affected check returns ``needs_review``.
 """
 from __future__ import annotations
 
@@ -22,6 +98,13 @@ EligibilityStatus = Literal["eligible", "ineligible", "needs_review"]
 
 
 class VerifiedFact(BaseModel, Generic[T]):
+    """A typed fact that only counts when explicitly verified.
+
+    ``evidence`` is required even for unverified facts so a later review can
+    trace where the claim came from; the evaluator ignores ``value`` until
+    ``verified`` is true.
+    """
+
     model_config = ConfigDict(extra="forbid", strict=True)
     value: T
     verified: bool = False
@@ -29,6 +112,12 @@ class VerifiedFact(BaseModel, Generic[T]):
 
 
 class Authorization(BaseModel):
+    """One country's work-authorization evidence.
+
+    ``authorized`` and ``sponsorship_required`` are deliberately tri-state:
+    ``None`` means unknown and yields ``needs_review`` rather than a guess.
+    """
+
     model_config = ConfigDict(extra="forbid", strict=True)
     country: str = Field(pattern=r"^[A-Z]{2}$")
     authorized: bool | None = None
@@ -38,6 +127,14 @@ class Authorization(BaseModel):
 
 
 class ApplicantFacts(BaseModel):
+    """Verified and unknown applicant inputs used by the eligibility checks.
+
+    Fields are optional because absence means "not established", not
+    "negative". The validator rejects duplicate authorization countries and
+    non-finite/negative experience values so contradictory claims are resolved
+    before evaluation.
+    """
+
     model_config = ConfigDict(extra="forbid", strict=True)
     work_authorizations: list[Authorization] = Field(default_factory=list)
     citizenship_countries: VerifiedFact[list[str]] | None = None
@@ -69,6 +166,12 @@ class ApplicantFacts(BaseModel):
 
 
 class Check(BaseModel):
+    """One named eligibility decision and its supporting or missing evidence.
+
+    ``applicant_fact_keys`` names the facts that could close an applicant
+    information gap; ``concerns`` explains a non-eligible result.
+    """
+
     status: EligibilityStatus
     evidence: list[str] = Field(default_factory=list)
     concerns: list[str] = Field(default_factory=list)
@@ -76,6 +179,16 @@ class Check(BaseModel):
 
 
 class Assessment(BaseModel):
+    """Aggregate, serializable result of one eligibility evaluation.
+
+    ``checks`` preserves the individual decisions; top-level evidence,
+    concerns and gaps are de-duplicated views across them. ``location_scope``
+    is one of ``remote_anywhere``, ``remote_us``, ``remote_us_states``,
+    ``remote_selected_countries``, ``hybrid``, ``onsite`` or ``ambiguous``.
+    The final ``scope`` string is a standing limitation, not a per-posting
+    claim.
+    """
+
     status: EligibilityStatus
     checks: dict[str, Check]
     evidence: list[str]
@@ -92,7 +205,13 @@ class Assessment(BaseModel):
 
 
 def _load_legacy_applicant(name: str | None = None) -> tuple[ApplicantFacts, dict[str, Any]]:
-    """Resolve registered profile files by name only, never caller-supplied paths."""
+    """Load a legacy profile by registered name, never a caller-supplied path.
+
+    The default profile is optional and yields empty facts when absent. A
+    named profile must exist and be a regular file, and neither it nor its
+    parent directory may be a symlink; unsafe or non-mapping input raises
+    ``ValueError``.
+    """
     selected = name or "candidate"
     if not re.fullmatch(r"[a-zA-Z0-9_-]{1,80}", selected):
         raise ValueError("Applicant profile must be a registered local profile name, not a path.")
@@ -108,12 +227,21 @@ def _load_legacy_applicant(name: str | None = None) -> tuple[ApplicantFacts, dic
 
 
 def load_applicant(name: str | None = None) -> tuple[ApplicantFacts, dict[str, Any]]:
+    """Return applicant facts (and the profile mapping) for a profile name.
+
+    The active applicant-profile snapshot takes precedence for the default
+    names (``None`` or ``"candidate"``); all other names use the legacy YAML
+    loader with its registered-name and file-safety checks.
+    """
+
     from .applicant_profile import eligibility_snapshot, state
     if name in {None, "candidate"} and state()["active"]:
         return eligibility_snapshot()
     return _load_legacy_applicant(name)
 
 
+# Heuristic country/city cues used only to identify stated hiring regions.
+# A match is evidence for review, not proof of an employer's legal scope.
 COUNTRIES = {
     "US": r"united states|\busa\b",
     "CA": r"\bcanada\b|\btoronto\b|\bvancouver\b|\bmontreal\b",
@@ -141,12 +269,21 @@ COUNTRIES = {
     "NZ": r"new zealand",
     "SG": r"\bsingapore\b",
 }
+# US state/DC lookup. Full names are matched case-insensitively; two-letter
+# codes are matched case-sensitively so prose "or"/"in" is not a state.
 STATES = dict(zip(
     "AL AK AZ AR CA CO CT DE FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY DC".split(),
     "Alabama|Alaska|Arizona|Arkansas|California|Colorado|Connecticut|Delaware|Florida|Georgia|Hawaii|Idaho|Illinois|Indiana|Iowa|Kansas|Kentucky|Louisiana|Maine|Maryland|Massachusetts|Michigan|Minnesota|Mississippi|Missouri|Montana|Nebraska|Nevada|New Hampshire|New Jersey|New Mexico|New York|North Carolina|North Dakota|Ohio|Oklahoma|Oregon|Pennsylvania|Rhode Island|South Carolina|South Dakota|Tennessee|Texas|Utah|Vermont|Virginia|Washington|West Virginia|Wisconsin|Wyoming|District of Columbia".split("|")))
 
 
 def _countries(text: str) -> set[str]:
+    """Return country codes mentioned by explicit labels, not by pronouns.
+
+    Matching is heuristic: city names and some demonyms are accepted as
+    cues, while the pronoun "us" is excluded unless written as a country
+    label (``US``, ``U.S.``, ``us-only`` or a bare ``us`` field).
+    """
+
     found = {code for code, pattern in COUNTRIES.items() if re.search(pattern, text, re.I)}
     # The pronoun "us" is not a country. Recognize country labels without
     # allowing incidental company prose to authorize a US hiring region.
@@ -158,6 +295,12 @@ def _countries(text: str) -> set[str]:
 
 
 def _states(text: str) -> set[str]:
+    """Return US state/DC codes mentioned as full names or uppercase codes.
+
+    Full names are case-insensitive; two-letter codes are case-sensitive so
+    ordinary prose such as "or" and "in" is not mistaken for Oregon/Indiana.
+    """
+
     # Two-letter abbreviations are case sensitive; prose "or"/"in" are not states.
     return {code for code, name in STATES.items()
             if re.search(r"\b" + re.escape(name) + r"\b", text, re.I)
@@ -165,13 +308,30 @@ def _states(text: str) -> set[str]:
 
 
 def _value(fact: VerifiedFact | None) -> Any:
+    """Return a fact's value only when the fact is present and verified."""
+
     return fact.value if fact and fact.verified else None
 
 
 def assess_eligibility(job: Any, applicant: ApplicantFacts,
                        profile: SearchProfile | None = None,
                        candidate: dict[str, Any] | None = None) -> Assessment:
-    """Assess a canonical or in-memory discovered job without any writes/network."""
+    """Assess a canonical or in-memory discovered job without any writes/network.
+
+    Args:
+        job: Mapping or model with ``model_dump()``. ``description`` falls
+            back to ``raw_text``; missing fields are treated as empty.
+        applicant: Verified/unknown applicant facts.
+        profile: Search profile; loaded from local configuration when omitted.
+        candidate: Optional supplemental profile metadata (revision, attested
+            ranges, dealbreakers, restrictions, language record ids and
+            conflicting fact keys).
+
+    Returns:
+        An ``Assessment`` whose status is the most severe per-check status.
+        Incomplete or ambiguous inputs produce ``needs_review`` with the
+        relevant applicant/employer gap instead of raising.
+    """
     if not isinstance(job, dict):
         job = job.model_dump()
     profile = profile or load_search_profile()
@@ -182,6 +342,9 @@ def assess_eligibility(job: Any, applicant: ApplicantFacts,
     missing_employer: list[str] = []
     checks: dict[str, Check] = {}
 
+    # 1) Normalize each decision through one helper so evidence, concerns and
+    #    fact-level gaps stay attached to the check that produced them. The
+    #    aggregate result can then cite only gaps with a matching decision.
     def check(name: str, status: EligibilityStatus = "eligible", evidence: list[str] | None = None,
               concern: str | None = None, applicant_gap: str | None = None,
               employer_gap: str | None = None) -> None:
@@ -219,8 +382,9 @@ def assess_eligibility(job: Any, applicant: ApplicantFacts,
         if employer_gap:
             missing_employer.append(employer_gap)
 
-    # Only location/hiring clauses are usable as geographic evidence. A remote
-    # benefit or a foreign office named elsewhere cannot authorize US remote work.
+    # 2) Derive geography only from location/hiring clauses. Remote benefits or
+    #    unrelated office mentions cannot authorize a hiring region the posting
+    #    does not actually state; ambiguous abbreviations need stronger evidence.
     clauses = [s.strip() for s in re.split(r"[\n;]|(?<=[.!?])\s+", description) if s.strip()]
     hiring_clauses = [s for s in clauses if re.search(
         r"(?:role that can be held.{0,100}\bor remotely in\b)|"
@@ -272,6 +436,10 @@ def assess_eligibility(job: Any, applicant: ApplicantFacts,
     elif countries:
         scope = "hybrid" if hybrid else "onsite"
     location_countries = _countries(location)
+    # 3) Apply location rules in precedence order: explicit exclusions and
+    #    out-of-scope countries block; contradictory or incomplete geography
+    #    goes to review; only a verified residence/commute match clears an
+    #    in-person or remote-region requirement.
     if excluded:
         check("location", "ineligible", evidence, f"Posting location conflicts with explicit preference: {excluded}.")
     elif countries and allowed and not worldwide and not countries.intersection(allowed):
@@ -315,8 +483,10 @@ def assess_eligibility(job: Any, applicant: ApplicantFacts,
     else:
         check("location", "needs_review", evidence, "No unambiguous hiring region and workplace arrangement.", employer_gap="Explicit work location and permitted remote hiring region.")
 
-    # Authorization concerns refer to the working country, not citizenship inferred
-    # from a name or technical skills. Worldwide work still needs local authorization.
+    # 4) Bind authorization to the country where work would occur, not to
+    #    citizenship inferred from a name or skill. Unknown authorization,
+    #    sponsorship, clearance or citizenship evidence stays unresolved; only
+    #    a verified negative or an explicit no-sponsorship rule blocks.
     auth_country = residence if worldwide else residence if residence in countries else next(iter(countries)) if len(countries) == 1 else None
     auth = next((a for a in applicant.work_authorizations if a.country == auth_country and a.verified), None)
     auth_clauses = [s for s in clauses if re.search(r"work authori[sz]|right to work|sponsor|citizenship|citizens only|clearance", s, re.I)
@@ -353,6 +523,10 @@ def assess_eligibility(job: Any, applicant: ApplicantFacts,
     else:
         check("work_authorization", evidence=auth_evidence)
 
+    # 5) Compare verified years against mandatory numeric bounds first, then
+    #    require domain-specific years when the posting names an area. An
+    #    uncertain upper bound or an "or equivalent" alternative cannot prove
+    #    a conflict, so those cases remain reviewable rather than ineligible.
     requirements = extract_experience_requirements(description)
     mandatory = [r for r in requirements if not r.preferred]
     years = _value(applicant.professional_experience_years)
@@ -399,10 +573,16 @@ def assess_eligibility(job: Any, applicant: ApplicantFacts,
     if candidate.get("experience_ranges") and checks["experience"].status == "needs_review":
         checks["experience"].concerns.append("Attested experience is a range; exact professional years are not established.")
         missing_employer.append("Review mandatory experience bounds against the attested range; no exact years were invented.")
+    # 6) Treat an explicitly excluded seniority level as a hard preference
+    #    conflict, using canonical seniority when available and the title
+    #    classifier otherwise.
     level = job.get("canonical_seniority") or classify_seniority(title)[0]
     if level in profile.excluded_levels:
         check("role_level", "ineligible", [f"Explicit role seniority: {level}; title: {title}"],
               f"Role level is explicitly excluded by search profile {profile.name}.")
+    # 7) Block explicit dealbreakers, restricted employers and disallowed
+    #    employment types. An unspecified type is only a gap when the applicant
+    #    has actually restricted acceptable types.
     employment = str(job.get("employment_type") or "").strip().casefold()
     type_text = " ".join([title, employment, *[s for s in clauses if re.search(r"(?:this (?:role|position)|employment type|unpaid|commission.only|buy.{0,20}equipment)", s, re.I)]])
     dealbreakers = candidate.get("constraints", {}).get("dealbreakers", [])
@@ -420,6 +600,9 @@ def assess_eligibility(job: Any, applicant: ApplicantFacts,
     else:
         check("employment_type", evidence=[f"Posting employment type: {employment}" if employment else "No explicit employment-type blocker identified in the supplied posting."])
 
+    # 8) Evaluate student/co-op constraints only when the title or text
+    #    actually invokes them. Verified negative facts block; missing
+    #    enrollment, institution country or graduation year stays in review.
     intern = bool(re.search(r"\b(?:intern|internship|co-op)\b", title, re.I))
     enrollment_clauses = [s for s in clauses if re.search(r"(?:must|required|require|eligible|currently).{0,60}(?:enroll|university|student|graduat)|(?:enroll|graduat).{0,60}(?:must|required)", s, re.I)]
     if intern or enrollment_clauses:
@@ -444,8 +627,10 @@ def assess_eligibility(job: Any, applicant: ApplicantFacts,
         else:
             check("internship", evidence=evidence + [applicant.enrolled.evidence])
 
-    # Do not silently bless explicit credentials/language restrictions that the
-    # numeric experience and location checks cannot establish.
+    # 9) Check explicit degree/language/certification clauses separately from
+    #    numeric experience. A confirmed lower language level is a mismatch,
+    #    while an unlisted language or broad certification mention is unknown,
+    #    not a negative claim.
     special = [s for s in clauses if re.search(r"(?:must|required|require|minimum).{0,80}(?:bachelor|master|degree|fluent|fluency|certification)|(?:bachelor|master|degree|fluent|fluency|certification).{0,80}(?:required|mandatory)", s, re.I)]
     if special:
         special_evidence = [f"Posting: {s}" for s in special]
@@ -487,10 +672,14 @@ def assess_eligibility(job: Any, applicant: ApplicantFacts,
             check("additional_requirements", "needs_review", special_evidence, "Explicit education, language or credential requirement needs verification.", applicant_gap="Verified facts matching the quoted education/language/credential requirements.")
         else:
             check("additional_requirements", evidence=special_evidence)
+    # 10) Future-opportunity/talent-pool postings are not current vacancies;
+    #     flag availability for employer confirmation rather than eligibility.
     if re.search(r"\bfuture (?:roles?|opportunities)|talent (?:pool|community)|expression of interest|general application", title, re.I):
         check("posting_availability", "needs_review", [f"Posting title: {title}"],
               "This is a future-opportunity/talent-pool posting, not a confirmed current vacancy.",
               employer_gap="Confirm a current vacancy before asserting application readiness.")
+    # 11) Native-level claims are cleared only by explicitly verified native
+    #     proficiency for every language named in the clause.
     native = [s for s in clauses if re.search(r"native.level fluency|native (?:speaker|fluency)", s, re.I)
               and not re.search(r"preferred|nice.to.have", s, re.I)]
     if native:
@@ -504,8 +693,9 @@ def assess_eligibility(job: Any, applicant: ApplicantFacts,
             check("language_proficiency", "needs_review", native_evidence,
                   "Native-level language proficiency requires explicit verification.",
                   applicant_gap="Verified proficiency at the explicitly required language level.")
-    # Relevant contradictory proposals withhold the affected conclusion, while
-    # preserving the accepted value in history and unrelated proved blockers.
+    # 12) Conflicting applicant facts withhold only the affected otherwise-
+    #     eligible conclusion, while preserving proven blockers and unrelated
+    #     accepted facts.
     for key in candidate.get("conflicting_keys", []):
         section = key.split(".")[0]
         affected = {"residence": "location", "work_authorization": "work_authorization", "education": "internship", "languages": "additional_requirements"}.get(section)
@@ -518,6 +708,9 @@ def assess_eligibility(job: Any, applicant: ApplicantFacts,
             checks[affected].concerns.append("Conflicting applicant information requires local review.")
             checks[affected].applicant_fact_keys.append(key)
             missing_applicant.append("Resolve conflicting applicant information: " + key)
+    # 13) Aggregate with severity precedence and de-duplicate cross-check views
+    #     while preserving first-seen order. The fingerprint makes the result
+    #     reproducible against a specific search profile.
     statuses = [v.status for v in checks.values()]
     status: EligibilityStatus = "ineligible" if "ineligible" in statuses else "needs_review" if "needs_review" in statuses else "eligible"
     import hashlib

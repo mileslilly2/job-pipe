@@ -2,6 +2,8 @@
 
 Job Pipe is a local-first CLI and dashboard for repetitive job application prep. It keeps job data, fit scoring, tailored notes, and application status in a local workspace so you can review roles quickly without handing the workflow to a hosted service.
 
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the authoritative description of implemented architecture, permissions/approval boundaries, recovery, and proposed (not implemented) integration boundaries.
+
 ## What Problem It Solves
 
 Job search workflows get noisy fast: postings arrive from multiple sources, the same role needs to be scored repeatedly, and application materials have to stay consistent with your real background. Job Pipe centralizes that work locally. It ingests jobs, scores fit deterministically, records decisions, generates tailored bundles, and tracks follow-up state so you can spend less time redoing the same preparation.
@@ -164,14 +166,20 @@ Useful focused checks:
 - Grow the knowledge graph and role packs for additional job families.
 - Keep adding regression tests around ingest, packaging, and dashboard filters as the workspace evolves.
 
-## Agent interface (v0.3.2)
+## Agent interface and MCP
 
-Job-Pipe exposes thirty-two typed MCP tools for controlled source refresh, verification and trials,
-canonical search and scoring, evidence-based eligibility, tracking, saving, and
-application preparation. Read-only is the default. Network trials require
-`--enable-source-trials`, ingestion requires `--enable-ingest`, and saving/package
-preparation requires `--enable-local-writes`. MCP preparation requires confirmed
-eligibility; no application is submitted externally.
+Job-Pipe exposes 49 typed local MCP tools over stdio: 32 core tools for controlled
+source refresh, verification and trials, canonical search and scoring,
+evidence-based eligibility, discovery index/inbox, tracking, saving, and package
+preparation; 8 persistent shortlist-first workflow operations; and 9 supervised
+Greenhouse execution operations. Read-only is the default. Tool visibility and
+calls depend on independent startup flags: `--enable-source-trials` for network
+trials, `--enable-ingest` for ingestion, `--enable-local-writes` for saving and
+package preparation, separate inbox/verification/promotion flags, and separate
+execution and submission flags. Initial MCP preparation requires confirmed
+eligibility (explicit draft mode can prepare needs-review jobs as blocked drafts).
+No MCP tool can manufacture approval; submission is Greenhouse-only, requires a
+separate permission, and still requires a local CLI human approval grant.
 
 See [the agent interface guide](docs/AGENT_INTERFACE.md) for installation,
 Codex/Antigravity setup, permissions, schemas, and protocol validation.
@@ -206,5 +214,6 @@ Job-Pipe provides persistent, agent-independent shortlist-first search, selectio
 `jobpipe shortlist --view next` ranks the discovery index with current preferences
 and the canonical scorer. Use `review`, `followups`, or `all` for uncertainty,
 prior applications, and retained leads. Manual application links rank independently
-of browser support. See [refresh commands, link reports, and the disposable batch
-example](docs/NEXT_BATCH.md).
+of browser support. See the [architecture overview](docs/ARCHITECTURE.md) and
+[discovery index guide](docs/DISCOVERY_INDEX.md) for ranking, refresh, and
+verification boundaries.
