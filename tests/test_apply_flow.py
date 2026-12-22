@@ -32,7 +32,7 @@ def test_apply_flow_auto_generates_package_and_marks_applied(initialized_workspa
         opened_urls.append(url)
         return True
 
-    monkeypatch.setattr("jobpipe.cli.open_url", fake_open_url)
+    monkeypatch.setattr("jobpipe.interfaces.cli.app.open_url", fake_open_url)
 
     result = runner.invoke(app, ["apply-flow", str(job_id)], input="y\n")
     assert result.exit_code == 0, result.stdout
@@ -68,7 +68,7 @@ def test_apply_flow_leaves_status_unchanged_when_declined(initialized_workspace,
         opened_urls.append(url)
         return True
 
-    monkeypatch.setattr("jobpipe.cli.open_url", fake_open_url)
+    monkeypatch.setattr("jobpipe.interfaces.cli.app.open_url", fake_open_url)
 
     result = runner.invoke(app, ["apply-flow", str(job_id)], input="n\n")
     assert result.exit_code == 0, result.stdout

@@ -21,10 +21,10 @@ try:
 except ImportError:  # The optional inbox connector requires POSIX locking.
     fcntl = None
 
-from . import db
-from .discovery_index import _alert_identity, _possible_duplicates, add_observation, normalize_url, refresh_projection
-from .inbox_extract import extract, normalize_card
-from .utils import now_iso, root_dir
+import jobpipe.core.persistence as db
+from jobpipe.discovery.index import _alert_identity, _possible_duplicates, add_observation, normalize_url, refresh_projection
+from jobpipe.inbox.extraction import extract, normalize_card
+from jobpipe.core.utils import now_iso, root_dir
 
 SCOPE = "https://www.googleapis.com/auth/gmail.readonly"
 DEFAULT_QUERY = '({"job alert" "jobs for you" "your application" "thank you for applying" "received your application" "interview" "assessment" "recruiter" "freelance opportunity"})'
@@ -34,7 +34,7 @@ _workers_lock = threading.Lock()
 
 
 def _error(code: str, message: str) -> Exception:
-    from .services import ServiceError
+    from jobpipe.core.errors import ServiceError
     return ServiceError(code, message)
 
 
@@ -241,6 +241,13 @@ def disconnect() -> dict[str, Any]:
 
 
 def status() -> dict[str, Any]:
+    """Return sanitized connection, checkpoint, and synchronization status.
+
+    Returns:
+        A mapping with connection state, latest success time, cursor state,
+        aggregate counts, and a bounded error code. Credential contents are
+        never included.
+    """
     row = db.fetch_one("SELECT account_ref,history_id,last_success,status,error,pending_json,counts_json FROM inbox_account WHERE id=1")
     if not row:
         return {"connected": False, "last_success": None, "cursor_status": "not_initialized", "status": "disconnected", "counts": {}, "error": None}
@@ -252,6 +259,19 @@ def status() -> dict[str, Any]:
 
 @_locked
 def configure(query: str, labels: list[str]) -> dict[str, Any]:
+    """Store a bounded Gmail search scope when no sync is pending.
+
+    Args:
+        query: Gmail search query, at most 1000 characters.
+        labels: Gmail label restrictions, at most 20 entries.
+
+    Returns:
+        The accepted query and labels.
+
+    Raises:
+        ServiceError: If the scope is empty or oversized, Gmail is disconnected,
+            or an existing checkpoint must be completed first.
+    """
     if (not query.strip() and not labels) or len(query) > 1000 or len(labels) > 20:
         raise _error("invalid_arguments", "Supply a bounded Gmail query or label restriction.")
     with closing(db.connect(mode="rw")) as conn, conn:
@@ -284,6 +304,16 @@ def reset(*, forget_account: bool = False) -> dict[str, bool]:
 
 
 def messages(*, limit: int = 20, offset: int = 0) -> dict[str, Any]:
+    """Return one bounded page of retained classified inbox messages.
+
+    Args:
+        limit: Maximum row count requested by the caller.
+        offset: Number of rows skipped in newest-first order.
+
+    Returns:
+        Message metadata and extraction evidence for classified rows; raw Gmail
+        payloads and credentials are not returned.
+    """
     total = db.fetch_one("SELECT count(*) FROM inbox_messages WHERE classification IS NOT NULL")[0]
     rows = db.fetch_all("SELECT message_id,thread_id,received_at,sender,subject,classification,evidence_json FROM inbox_messages WHERE classification IS NOT NULL ORDER BY received_at DESC,message_id LIMIT ? OFFSET ?", (limit, offset))
     items = [dict(row) | {"evidence": json.loads(row["evidence_json"] or "[]")} for row in rows]
@@ -520,7 +550,7 @@ def _match_event(conn: Any, subject: str, text: str) -> tuple[int | None, str, l
 
 
 def _process(conn: Any, account_ref: str, message: dict[str, Any]) -> dict[str, int]:
-    from .inbox_extract import decode_message
+    from jobpipe.inbox.extraction import decode_message
     message_id = str(message["id"])
     found = conn.execute("SELECT 1 FROM inbox_messages WHERE account_ref=? AND message_id=?", (account_ref, message_id)).fetchone()
     if found:
@@ -570,7 +600,30 @@ def _process(conn: Any, account_ref: str, message: dict[str, Any]) -> dict[str, 
 
 def sync(*, days: int = 30, dry_run: bool = False, max_messages: int = 200,
          query: str | None = None, labels: list[str] | None = None, provider: Any = None) -> dict[str, Any]:
+    """Run bounded, read-only Gmail synchronization with a resumable checkpoint.
+
+    Args:
+        days: Lookback window in days (1–90).
+        dry_run: Process a private SQLite copy without persisting observations,
+            events, or cursor changes.
+        max_messages: Per-invocation message cap (1–1000).
+        query: Optional Gmail query override; defaults to the configured scope.
+        labels: Optional Gmail label override; defaults to configured labels.
+        provider: Injected provider for local tests. Production calls leave this
+            unset and run the fixed-purpose worker.
+
+    Returns:
+        Completion status and bounded counts. Partial progress remains available
+        to resume after the per-invocation 120-second deadline.
+
+    Raises:
+        ServiceError: For invalid scope, disconnected/mismatched accounts,
+            worker failure, authorization failure, or timeout. Gmail operations
+            remain read-only; only local checkpoints and derived evidence change.
+    """
     if provider is None:
+        # 1. Use a child process for production I/O so the hard deadline can
+        #    stop a stuck provider while retaining committed local checkpoints.
         # A worker gives the network operation a hard wall-clock deadline, including retries.
         import subprocess
         import sys
@@ -599,6 +652,8 @@ def sync(*, days: int = 30, dry_run: bool = False, max_messages: int = 200,
         if not result.get("ok"):
             raise _error(result.get("code", "configuration_error"), result.get("message", "Inbox synchronization failed."))
         return result["data"]
+    # 2. The injected provider path stays in-process for deterministic tests;
+    #    only a persistent sync takes the workspace lock and records progress.
     if dry_run:
         return _sync(days=days, dry_run=True, max_messages=max_messages, query=query, labels=labels, provider=provider)
     with _inbox_lock():

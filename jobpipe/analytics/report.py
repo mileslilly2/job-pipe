@@ -52,12 +52,13 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from .catalog import load_search_profile
-from .classification import normalize_role_family
-from .application_package import application_package_paths
-from .db import due_followups, fetch_all, list_jobs
-from .learn import load_learned_weights
-from .score import score_job_fit_breakdown
+from jobpipe.configuration.catalog import load_search_profile
+from jobpipe.assessment.classification import normalize_role_family
+from jobpipe.preparation.package import application_package_paths
+from jobpipe.core.persistence import due_followups, fetch_all, list_jobs
+from jobpipe.assessment.learning import load_learned_weights
+from jobpipe.assessment.score import score_job_fit_breakdown
+from jobpipe.assessment.status import display_status as _display_status
 
 HIGH_FIT_THRESHOLD = 70
 TOP_LIMIT = 10
@@ -192,7 +193,7 @@ def _decorate_jobs(rows, *, profile=None) -> list[dict[str, Any]]:
         if role_type:
             job["role_type"] = normalize_role_family(role_type)
             job["primary_role_family"] = job["role_type"]
-        from .utils import load_json
+        from jobpipe.core.utils import load_json
         job["secondary_role_families"] = load_json(job.get("secondary_role_families_json") or "[]")
         breakdown = score_job_fit_breakdown(job, learned_weights=learned_weights, profile=profile)
         job['score'] = breakdown.displayed_score
@@ -370,23 +371,6 @@ def _is_high_fit_active(job: dict[str, Any], threshold: int) -> bool:
 
 def _is_active_job(job: dict[str, Any]) -> bool:
     return _display_status(job) not in {'rejected', 'skipped', 'archived', 'ignored'}
-
-
-def _display_status(job: dict[str, Any]) -> str:
-    """Resolve display status, preferring recognized application statuses.
-
-    Terminal/progress statuses and then assessment statuses take precedence over
-    review status. Otherwise the first nonblank normalized value is used, with
-    ``new`` as the fallback.
-    """
-
-    application_status = str(job.get('status') or '').strip().lower()
-    review_status = str(job.get('review_status') or '').strip().lower()
-    if application_status in {'applied', 'rejected', 'interview', 'offer', 'archived', 'ignored'}:
-        return application_status
-    if application_status in {'analyzed', 'ready_to_apply'}:
-        return application_status
-    return review_status or application_status or 'new'
 
 
 def _job_bucket(job: dict[str, Any]) -> str:

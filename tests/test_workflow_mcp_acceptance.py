@@ -42,8 +42,9 @@ def test_independent_mcp_full_workflow_real_chromium(workflow_workspace, monkeyp
     fixture_dir.mkdir()
     repository = Path(__file__).resolve().parents[1]
     (fixture_dir / 'sitecustomize.py').write_text('''
-from jobpipe.providers import greenhouse
-from jobpipe import verification, application_execution
+from jobpipe.discovery.providers import greenhouse
+from jobpipe.discovery import verification
+from jobpipe.application import execution as application_execution
 from test_workflow_mcp_acceptance import fixture_adapter_class
 
 def posting(i):
@@ -156,8 +157,8 @@ def test_independent_mcp_search_resumes_same_shortlist_without_preparation(workf
     fixture_dir.mkdir()
     repository = Path(__file__).resolve().parents[1]
     (fixture_dir / 'sitecustomize.py').write_text('''
-from jobpipe.providers import greenhouse
-from jobpipe import verification
+from jobpipe.discovery.providers import greenhouse
+from jobpipe.discovery import verification
 def posting(i, title="Junior Software Engineer", description="Python software development; 1 year experience."):
  return {"id":i,"title":title,"companyName":"Synthetic Co",
   "location":{"name":"Remote, United States"},

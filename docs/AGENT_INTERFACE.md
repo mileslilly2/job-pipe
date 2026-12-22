@@ -71,9 +71,11 @@ CLI / FastAPI web / MCP adapters
 existing SQLite, classification, fit scoring, source metrics, package renderer
 ```
 
-`jobpipe.services` owns shared search/filtering, canonical score context,
-review saves, and preparation orchestration. CLI and web delegate to it. The MCP
-adapter uses the official SDK's supported `Server` and stdio transport, with a
+`jobpipe.use_cases.services` owns adapter-facing save, preparation, and read
+operations. `jobpipe.assessment.search` owns shared job filtering and ranking;
+`jobpipe.assessment.context` resolves canonical score and eligibility inputs.
+CLI, web, and MCP use these shared paths. The MCP adapter uses the official
+SDK's supported `Server` and stdio transport, with a
 fixed tool registry, Pydantic validation, and centralized capability checks.
 There is no custom MCP framing, second classifier, scoring formula,
 or source-yield algorithm. The separate discovery index stores observations and
@@ -114,7 +116,8 @@ Example instruction for any authorized compatible agent:
 
 Every tool advertises its description, input JSON Schema, output JSON Schema,
 and MCP annotations through `tools/list`. Schemas are generated from
-`jobpipe.agent_models`; unknown input fields and coercive values such as a
+`jobpipe.interfaces.contracts.agent`; the former `jobpipe.agent_models` path
+remains a compatibility facade. Unknown input fields and coercive values such as a
 string or boolean for `job_id` are rejected. IDs must be positive integers.
 Collections default to `limit=20`, accept limits 1–100 and `offset >= 0`, and
 return `items`, `total`, `limit`, `offset`, and nullable `next_offset`.

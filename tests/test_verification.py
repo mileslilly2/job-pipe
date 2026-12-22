@@ -7,7 +7,8 @@ from pathlib import Path
 import json
 import yaml
 
-from jobpipe import db, discovery_index, verification
+from jobpipe import db, discovery_index
+import jobpipe.discovery.verification as verification
 import pytest
 
 

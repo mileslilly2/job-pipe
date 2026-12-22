@@ -14,10 +14,10 @@ import pytest
 import yaml
 
 from jobpipe import db, services
-from jobpipe import discovery_service as discovery
+import jobpipe.discovery.service as discovery
 from jobpipe.mcp_server import create_server
 from jobpipe.models import DiscoveredJob, JobSource, SearchProfile
-from jobpipe.ingest import evaluate_discovered_job
+from jobpipe.discovery.ingest import evaluate_discovered_job
 
 
 def snapshot(root):
@@ -53,7 +53,7 @@ def discovery_workspace(initialized_workspace, monkeypatch):
     (mock_path / "sitecustomize.py").write_text('''
 import socket
 import time
-import jobpipe.providers.greenhouse as gh
+import jobpipe.discovery.providers.greenhouse as gh
 def forbidden(*args, **kwargs):
     raise AssertionError("Unexpected network request in offline stdio acceptance")
 socket.socket.connect = forbidden
@@ -212,9 +212,11 @@ def test_stdio_capability_isolation(discovery_workspace, flags):
 
 
 def test_ingest_timeout_and_workspace_lock(discovery_workspace, monkeypatch):
-    monkeypatch.setattr(discovery, "RUN_TIMEOUT", 1)
+    # Leave enough time for the MCP request and child startup before asserting
+    # the lock, while keeping the mocked fetch beyond the worker deadline.
+    monkeypatch.setattr(discovery, "RUN_TIMEOUT", 10)
     mock = discovery_workspace / "transport_mock/sitecustomize.py"
-    mock.write_text(mock.read_text().replace("time.sleep(0.15)", "time.sleep(5)"))
+    mock.write_text(mock.read_text().replace("time.sleep(0.15)", "time.sleep(20)"))
     async def run():
         async with Client(create_server(enable_ingest=True)) as client:
             started = await call(client, "ingest_sources", {"source_ids": ["greenhouse:fixture"]})
@@ -270,7 +272,7 @@ def test_explicit_goal_support_roles_override_only_builtin_exclusions():
 
 
 def test_lever_production_payload_and_html_sections(monkeypatch):
-    from jobpipe.providers import lever, greenhouse
+    from jobpipe.discovery.providers import lever, greenhouse
     monkeypatch.setattr(lever, "_fetch_with_fallback", lambda _: [{"id": "1", "text": "Junior Backend Engineer",
         "descriptionPlain": "Python API automation.", "lists": [{"text": "Preferred qualifications", "content": "<li>5 years of experience</li>"}],
         "additionalPlain": "No sponsorship available.", "categories": {"location": "United States", "commitment": "Full-time"},

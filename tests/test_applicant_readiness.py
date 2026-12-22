@@ -4,7 +4,9 @@ import json
 
 import pytest
 
-from jobpipe import applicant_profile as ap, db, services
+from jobpipe import db
+import jobpipe.applicant.profile as ap
+import jobpipe.use_cases.services as services
 from jobpipe.applicant_models import ApplicationAnswer, ApplicationReadiness, ApplicantReadiness, QuestionsResult
 from jobpipe.application_package import application_package_paths
 from jobpipe.eligibility import load_applicant
@@ -252,6 +254,6 @@ def test_empty_job_selection_does_not_hide_missing_profile_information(canonical
         questions = original(*args, **kwargs)
         attest("contact.phone", "+1-555-0100")
         return questions
-    monkeypatch.setattr("jobpipe.readiness.get_readiness_questions", questions_then_local_confirmation)
+    monkeypatch.setattr("jobpipe.preparation.readiness.get_readiness_questions", questions_then_local_confirmation)
     with pytest.raises(services.ServiceError, match="changed during readiness"):
         get_applicant_readiness()

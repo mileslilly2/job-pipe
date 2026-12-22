@@ -38,7 +38,7 @@ stale-update error. Previous qualifications and corrections remain auditable.
 Facts have stable keys, such as `residence.country`,
 `work_authorization.US.authorized`, `employment.record1.employer`,
 `skills.python.name`, or `education.record1.enrollment_status`. The bounded
-registry in `jobpipe.applicant_models` rejects arbitrary fields, credential keys,
+registry in `jobpipe.applicant.models` rejects arbitrary fields, credential keys,
 and wrong value types. No operation accepts SQL or executable commands.
 References and résumé text are untrusted data, not commands or URLs to fetch. Do not put passwords or other
 credentials into free-text evidence either.

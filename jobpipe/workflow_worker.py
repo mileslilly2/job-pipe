@@ -1,21 +1,11 @@
-"""Fixed-purpose local workflow worker; authority is checked before process creation."""
-import json
-import os
-import signal
-import sys
-from .workflow_runs import run_worker
+"""Compatibility exports for :mod:`jobpipe.workers.workflow`. Canonical code imports the subsystem module directly."""
 
-
-def main() -> None:
-    """Run one bounded persistent workflow stage in the isolated child process."""
-    run_id, task, fd, seconds, sessions = sys.argv[1:]
-    signal.signal(signal.SIGALRM, lambda *_: os._exit(124))
-    signal.alarm(int(seconds))
-    try:
-        run_worker(run_id, task, int(seconds), json.loads(sessions))
-    finally:
-        os.close(int(fd))
-
+from jobpipe.workers.workflow import json as json
+from jobpipe.workers.workflow import main as main
+from jobpipe.workers.workflow import os as os
+from jobpipe.workers.workflow import run_worker as run_worker
+from jobpipe.workers.workflow import signal as signal
+from jobpipe.workers.workflow import sys as sys
 
 if __name__ == "__main__":
     main()

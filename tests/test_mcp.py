@@ -21,7 +21,8 @@ from mcp.client.stdio import StdioServerParameters
 import pytest
 import yaml
 
-from jobpipe import db, services
+from jobpipe import db
+import jobpipe.use_cases.services as services
 from jobpipe.application_package import application_package_paths
 from jobpipe.catalog import load_search_profile
 from jobpipe.classification import Classification
@@ -54,7 +55,7 @@ def agent_workspace(workspace, monkeypatch):
         "work_authorizations": [{"country": "US", "authorized": True, "sponsorship_required": False,
                                  "verified": True, "evidence": "Synthetic acceptance authorization."}]}
     candidate_path.write_text(yaml.safe_dump(candidate))
-    monkeypatch.setattr("jobpipe.learn.WEIGHTS_FILE", workspace / "data" / "learned_weights.yaml")
+    monkeypatch.setattr("jobpipe.assessment.learning.WEIGHTS_FILE", workspace / "data" / "learned_weights.yaml")
     (workspace / "data" / "learned_weights.yaml").write_text("role_families:\n  data_engineering: -2\nkeywords: {}\n")
     db.init_database()
     ids = []
@@ -344,7 +345,7 @@ def test_inprocess_operations_are_offline(agent_workspace, monkeypatch):
 def test_render_failure_never_publishes_partial_package(agent_workspace, monkeypatch):
     workspace, ids, *_ = agent_workspace
     services.save_job(ids[0])
-    from jobpipe import application_package
+    from jobpipe.preparation import package as application_package
     def fail(*args):
         raise OSError("Fixture rendering failure")
     monkeypatch.setattr(application_package, "_build_apply_md", fail)

@@ -14,7 +14,8 @@ from mcp import Client
 from mcp.client.stdio import StdioServerParameters
 from typer.testing import CliRunner
 
-from jobpipe import application_execution as execution, db, discovery_index
+from jobpipe import db, discovery_index
+import jobpipe.application.execution as execution
 from jobpipe.cli import app
 
 
@@ -128,12 +129,12 @@ def execution_job(initialized_workspace, monkeypatch):
             (now + timedelta(days=2)).isoformat(), now.isoformat()))
     monkeypatch.setattr(execution, "_package_state", lambda job: ("synthetic-package-fingerprint", {
         "eligibility_status":"eligible", "submission_readiness":"ready_for_human_review", "missing_facts":[], "next_action":"human_review"}, []))
-    monkeypatch.setattr("jobpipe.applicant_profile.state", lambda: {"revision":7,"active":True})
+    monkeypatch.setattr("jobpipe.applicant.profile.state", lambda: {"revision":7,"active":True})
     monkeypatch.setattr(execution, "_profile_values", lambda: (7, {
         "identity.name":{"value":"Synthetic Applicant","verification_status":"verified","review_state":"accepted","revision_id":5,"evidence":"synthetic fact"},
     }))
-    monkeypatch.setattr("jobpipe.services.get_job_eligibility", lambda job_id: {"eligibility":{"status":"eligible","missing_applicant_information":[],"missing_employer_information":[]}})
-    monkeypatch.setattr("jobpipe.readiness.get_application_readiness", lambda job_id: {"submission_readiness":"ready_for_human_review","missing_facts":[],"next_action":"human_review"})
+    monkeypatch.setattr("jobpipe.assessment.context.get_job_eligibility", lambda job_id: {"eligibility":{"status":"eligible","missing_applicant_information":[],"missing_employer_information":[]}})
+    monkeypatch.setattr("jobpipe.preparation.readiness.get_application_readiness", lambda job_id: {"submission_readiness":"ready_for_human_review","missing_facts":[],"next_action":"human_review"})
     monkeypatch.setattr(execution, "_uploads", lambda job_id: [])
     return job_id
 
@@ -236,7 +237,7 @@ def test_security_challenge_resume_requires_fresh_single_use_authorization(monke
 def test_retry_approval_screen_requires_token_and_origin(monkeypatch, execution_job, decision, outcome, expected, capsys):
     import threading
     from playwright.sync_api import sync_playwright
-    from jobpipe import retry_approval
+    from jobpipe.application import retry_approval
     original, browser = prepare_review(monkeypatch, execution_job)
     snapshot = execution.review(original)
     execution.issue_submission_grant(original, snapshot["fingerprint"], f"SUBMIT Fixture Co {snapshot['fingerprint'][:12]}")
@@ -290,7 +291,7 @@ def test_retry_approval_expiration_can_be_renewed_without_submission(monkeypatch
     import time
     import urllib.error
     import urllib.request
-    from jobpipe import retry_approval
+    from jobpipe.application import retry_approval
     original, browser = prepare_review(monkeypatch, execution_job)
     snapshot = execution.review(original)
     execution.issue_submission_grant(original, snapshot["fingerprint"], f"SUBMIT Fixture Co {snapshot['fingerprint'][:12]}")
@@ -338,7 +339,7 @@ def test_retry_approval_expiration_can_be_renewed_without_submission(monkeypatch
 def test_retry_approval_keeps_security_challenge_open_and_requires_second_accept(monkeypatch, execution_job):
     import threading
     from playwright.sync_api import sync_playwright
-    from jobpipe import retry_approval
+    from jobpipe.application import retry_approval
 
     original, browser = prepare_review(monkeypatch, execution_job)
     review = execution.review(original)
@@ -1147,7 +1148,10 @@ def test_independent_mcp_client_runs_synthetic_flow_with_local_cli_approval(exec
     shim.mkdir()
     fixture_html = Path(__file__).parent / "fixtures/greenhouse_application_form.html"
     (shim / "sitecustomize.py").write_text('''
-from jobpipe import application_execution as ae, applicant_profile, services, readiness
+import jobpipe.application.execution as ae
+import jobpipe.applicant.profile as applicant_profile
+import jobpipe.assessment.context as context
+import jobpipe.preparation.readiness as readiness
 class Browser:
  def inspect(self, session_id, url):
   return {"supported":True,"variant":"greenhouse_application_form_v1","fields":[
@@ -1174,7 +1178,7 @@ ae._package_state=lambda job:("synthetic-package-fingerprint",{"eligibility_stat
 ae._profile_values=lambda:(7,{"identity.name":{"value":"Synthetic Applicant","verification_status":"verified","review_state":"accepted","revision_id":5,"evidence":"synthetic fixture"}})
 ae._uploads=lambda job_id:[]
 applicant_profile.state=lambda:{"revision":7,"active":True}
-services.get_job_eligibility=lambda job_id:{"eligibility":{"status":"eligible","missing_applicant_information":[],"missing_employer_information":[]}}
+context.get_job_eligibility=lambda job_id:{"eligibility":{"status":"eligible","missing_applicant_information":[],"missing_employer_information":[]}}
 readiness.get_application_readiness=lambda job_id:{"submission_readiness":"ready_for_human_review","missing_facts":[],"next_action":"human_review"}
 ''', encoding="utf-8")
 
@@ -1252,7 +1256,10 @@ def test_independent_mcp_client_runs_production_playwright_adapter_on_synthetic_
     resume_hash = hashlib.sha256(resume.read_bytes()).hexdigest()
     sitecustomize = f'''\
 from pathlib import Path
-from jobpipe import application_execution as ae, applicant_profile, services, readiness
+import jobpipe.application.execution as ae
+import jobpipe.applicant.profile as applicant_profile
+import jobpipe.assessment.context as context
+import jobpipe.preparation.readiness as readiness
 from jobpipe.greenhouse_browser import PlaywrightGreenhouseAdapter
 fixture_html = Path({str(fixture_html.resolve())!r}).read_text(encoding="utf-8")
 ae.set_adapter_factory(lambda: PlaywrightGreenhouseAdapter(headless=True, fixture_html=fixture_html))
@@ -1263,7 +1270,7 @@ ae._profile_values = lambda: (7, {{
 }})
 ae._uploads = lambda job_id: [{{"kind":"resume","path":{str(resume)!r},"sha256":{resume_hash!r}}}]
 applicant_profile.state = lambda: {{"revision":7,"active":True}}
-services.get_job_eligibility = lambda job_id: {{"eligibility":{{"status":"eligible","missing_applicant_information":[],"missing_employer_information":[]}}}}
+context.get_job_eligibility = lambda job_id: {{"eligibility":{{"status":"eligible","missing_applicant_information":[],"missing_employer_information":[]}}}}
 readiness.get_application_readiness = lambda job_id: {{"submission_readiness":"ready_for_human_review","missing_facts":[],"next_action":"human_review"}}
 '''
     (shim / "sitecustomize.py").write_text(sitecustomize, encoding="utf-8")

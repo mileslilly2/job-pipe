@@ -1,0 +1,1 @@
+"""Typed external agent contracts."""

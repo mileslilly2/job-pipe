@@ -8,7 +8,10 @@ import io
 import pytest
 import yaml
 
-from jobpipe import db, discovery_index, verification, workflow_runs as workflow, application_execution as execution
+from jobpipe import db, discovery_index
+import jobpipe.discovery.verification as verification
+import jobpipe.workflows.runs as workflow
+import jobpipe.application.execution as execution
 from jobpipe.models import DiscoveredJob
 REAL_LAUNCH = workflow._launch
 
@@ -36,7 +39,7 @@ def workflow_workspace(canonical_applicant, monkeypatch):
     jobs = [DiscoveredJob(provider='greenhouse', external_id=str(i), title='Junior Software Engineer', company='Synthetic Co',
         location='Remote - United States',remote=True, description='Python required.',
         apply_url=f'https://boards.greenhouse.io/synthetic/jobs/{i}') for i in (101,102)]
-    monkeypatch.setattr('jobpipe.providers.discover_jobs', lambda source: [*jobs,jobs[0]])
+    monkeypatch.setattr('jobpipe.discovery.providers.discover_jobs', lambda source: [*jobs,jobs[0]])
     # Unit tests execute the same worker body synchronously; independent process coverage is separate.
     def launch(run_id, task, session_ids=None):
         _, progress = workflow._run(run_id)

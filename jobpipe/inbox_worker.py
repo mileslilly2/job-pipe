@@ -1,23 +1,10 @@
-"""Private subprocess entry point for the hard-bounded Gmail sync."""
-import json
-import sys
+"""Compatibility exports for :mod:`jobpipe.workers.inbox`. Canonical code imports the subsystem module directly."""
 
-from . import inbox
-from .services import ServiceError
-
-
-def main() -> None:
-    try:
-        options = json.load(sys.stdin)
-        provider = inbox.GmailProvider(inbox._load_credentials())
-        data = inbox.sync(**options, provider=provider)
-        result = {"ok": True, "data": data}
-    except ServiceError as exc:
-        result = {"ok": False, "code": exc.code, "message": str(exc)}
-    except Exception:
-        result = {"ok": False, "code": "configuration_error", "message": "Inbox synchronization failed; check local connection and try again."}
-    json.dump(result, sys.stdout)
-
+from jobpipe.workers.inbox import ServiceError as ServiceError
+from jobpipe.workers.inbox import inbox as inbox
+from jobpipe.workers.inbox import json as json
+from jobpipe.workers.inbox import main as main
+from jobpipe.workers.inbox import sys as sys
 
 if __name__ == "__main__":
     main()

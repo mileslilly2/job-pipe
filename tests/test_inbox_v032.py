@@ -4,7 +4,7 @@ import hashlib
 
 from jobpipe import db
 from jobpipe.discovery_index import add_observation, search
-from jobpipe.inbox import purge, sync
+from jobpipe.inbox.service import purge, sync
 from jobpipe.inbox_extract import extract
 
 ACCOUNT = hashlib.sha256(b"synthetic@example.invalid").hexdigest()
@@ -169,7 +169,7 @@ def test_classification_categories_and_plain_text():
 def test_credential_permissions_and_no_secret_in_errors(tmp_path, monkeypatch):
     import os
     import pytest
-    from jobpipe import inbox
+    import jobpipe.inbox.service as inbox
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
     inbox._write_credentials('{"refresh_token":"SYNTHETIC_TOKEN"}')
     path = inbox.credential_path()
@@ -182,7 +182,7 @@ def test_credential_permissions_and_no_secret_in_errors(tmp_path, monkeypatch):
 
 def test_unsupported_inbox_lock_fails_without_affecting_discovery(initialized_workspace, monkeypatch):
     import pytest
-    from jobpipe import inbox
+    import jobpipe.inbox.service as inbox
     monkeypatch.setattr(inbox, "fcntl", None)
     with pytest.raises(Exception, match="POSIX file locking"):
         inbox.configure("jobs", [])
@@ -203,7 +203,7 @@ def test_rate_limit_retry_and_revoked_auth_are_sanitized(monkeypatch):
             response = next(self.responses)
             if isinstance(response, Exception): raise response
             return response
-    monkeypatch.setattr("jobpipe.inbox.time.sleep", lambda _: None)
+    monkeypatch.setattr("jobpipe.inbox.service.time.sleep", lambda _: None)
     response = provider._execute(Request([HTTPError(429), {"ok": True}]))
     assert response == {"ok": True}
     with pytest.raises(Exception) as exc:
@@ -215,7 +215,7 @@ def test_rate_limit_retry_and_revoked_auth_are_sanitized(monkeypatch):
 def test_synthetic_oauth_connect_and_disconnect(initialized_workspace, tmp_path, monkeypatch):
     import json
     import pytest
-    from jobpipe import inbox
+    import jobpipe.inbox.service as inbox
     oauth = pytest.importorskip("google_auth_oauthlib.flow")
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "protected"))
     calls = {}
@@ -251,7 +251,7 @@ def test_synthetic_oauth_connect_and_disconnect(initialized_workspace, tmp_path,
 
 
 def test_server_shutdown_stops_worker_and_keeps_checkpoint(initialized_workspace, monkeypatch):
-    from jobpipe import inbox
+    import jobpipe.inbox.service as inbox
     with db.connect(mode="rw") as conn:
         conn.execute("INSERT INTO inbox_account(id,account_ref,status,history_id,pending_json) VALUES(1,?,'running','old','{\"ids\":[\"pending\"]}')", (ACCOUNT,))
     class Process:

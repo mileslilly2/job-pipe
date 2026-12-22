@@ -9,21 +9,21 @@ from fastapi.testclient import TestClient
 from jobpipe.cli import _ensure_workspace
 from jobpipe.db import get_application, get_job, insert_job, set_followup_at, upsert_analysis
 from jobpipe.tracker import update_status
-from jobpipe import web as web_module
+import jobpipe.interfaces.web as web_module
 
 
 @pytest.fixture()
 def web_workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.chdir(tmp_path)
-    import jobpipe.db
-    import jobpipe.learn
-    import jobpipe.utils
+    import jobpipe.core.persistence.database as database
+    import jobpipe.assessment.learning as learning
+    import jobpipe.core.utils as utils
 
     db_file = tmp_path / "jobpipe.db"
     weights_file = tmp_path / "data" / "learned_weights.yaml"
-    monkeypatch.setattr(jobpipe.utils, "db_path", lambda: db_file)
-    monkeypatch.setattr(jobpipe.db, "db_path", lambda: db_file)
-    monkeypatch.setattr(jobpipe.learn, "WEIGHTS_FILE", weights_file)
+    monkeypatch.setattr(utils, "db_path", lambda: db_file)
+    monkeypatch.setattr(database, "db_path", lambda: db_file)
+    monkeypatch.setattr(learning, "WEIGHTS_FILE", weights_file)
     _ensure_workspace()
     return tmp_path
 

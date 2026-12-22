@@ -9,7 +9,10 @@ from pathlib import Path
 import pytest
 import yaml
 
-from jobpipe import db, discovery_index as index, services, shortlist, verification
+from jobpipe import db, discovery_index as index
+import jobpipe.use_cases.services as services
+import jobpipe.workflows.shortlist as shortlist
+import jobpipe.discovery.verification as verification
 from jobpipe.cli import app
 from jobpipe.models import DiscoveredJob, ParsedJob
 from jobpipe.tracker import update_status
@@ -48,7 +51,7 @@ def test_last_batch_reimport_keeps_ids_history_and_link_report(last_batch, runne
     for record in last_batch[:2]:
         payload = manual(record["company"], record["source_url"])
         text = f"Title: {record['title']}\nCompany: {record['company']}\nLocation: Remote - United States\n{DESCRIPTION}"
-        monkeypatch.setattr("jobpipe.cli.ingest_url", lambda url, p=payload, t=text: (ParsedJob(**{**p, "raw_text": t}), None))
+        monkeypatch.setattr("jobpipe.interfaces.cli.app.ingest_url", lambda url, p=payload, t=text: (ParsedJob(**{**p, "raw_text": t}), None))
         result = runner.invoke(app, ["add-url", record["source_url"] + "&utm_source=reimport"])
         assert result.exit_code == 0, result.output
         assert f"Added job {record['id']}" in result.output
@@ -124,7 +127,7 @@ def test_manual_link_ranks_globally_with_canonical_score(workflow_workspace, run
 
 
 def test_incomplete_manual_import_stays_searchable(initialized_workspace, runner, monkeypatch):
-    monkeypatch.setattr("jobpipe.cli.ingest_url", lambda url: (ParsedJob(source_url=url), "Unable to extract job page"))
+    monkeypatch.setattr("jobpipe.interfaces.cli.app.ingest_url", lambda url: (ParsedJob(source_url=url), "Unable to extract job page"))
     url = "https://careers.example.test/jobs/incomplete"
     result = runner.invoke(app, ["add-url", url])
     assert result.exit_code == 0
@@ -144,7 +147,7 @@ def test_workflow_retains_outside_preferences_before_capacity(workflow_workspace
     jobs = [DiscoveredJob(**{**manual("Synthetic Co", f"https://boards.greenhouse.io/synthetic/jobs/{jid}"),
         "provider": "greenhouse", "external_id": str(jid), **overrides})
         for jid, overrides in [(401, {}), (402, {"title": "Senior Technical Recruiter", "location": "Toronto, Canada"})]]
-    monkeypatch.setattr("jobpipe.providers.discover_jobs", lambda source: jobs)
+    monkeypatch.setattr("jobpipe.discovery.providers.discover_jobs", lambda source: jobs)
     workflow_runs.search_opportunities(request_id="retain-before-preference", limits={"discoveries": 1},
         criteria={"role_families": ["software_engineering"], "seniority": ["junior"], "remote": True, "location": "United States"})
     leads = index.search(query="Recruiter")["items"]
@@ -186,7 +189,7 @@ def test_ats_ingest_retains_rejected_leads_without_tracker_rows(initialized_work
     from jobpipe.models import JobSource
     posting = DiscoveredJob(**{**manual(), "provider": "greenhouse", "external_id": "809",
         "title": "Senior Technical Recruiter", "location": "Toronto, Canada"})
-    monkeypatch.setattr("jobpipe.ingest.discover_provider_jobs", lambda source: [posting])
+    monkeypatch.setattr("jobpipe.discovery.ingest.discover_provider_jobs", lambda source: [posting])
     source = JobSource(provider="greenhouse", company="Fixture Labs", board_token="fixture")
     discovery_service.ingest_sync([source], load_search_profile())
     result = index.search(query="Recruiter")["items"][0]
@@ -204,7 +207,7 @@ def test_ingest_counts_cross_source_reuse_as_update(initialized_workspace, monke
     update_status(jid, "applied", "Existing manual application")
     before = dict(db.get_application(jid))
     posting = DiscoveredJob(**{**payload, "provider": "greenhouse", "external_id": "810"})
-    monkeypatch.setattr("jobpipe.ingest.discover_provider_jobs", lambda source: [posting])
+    monkeypatch.setattr("jobpipe.discovery.ingest.discover_provider_jobs", lambda source: [posting])
     source = JobSource(provider="greenhouse", company="Fixture Labs", board_token="fixture")
     run, _ = discovery_service.ingest_sync([source], load_search_profile())
     stats = db.fetch_one("SELECT inserted,updated FROM source_run_stats WHERE run_id=?", (run,))
@@ -214,7 +217,7 @@ def test_ingest_counts_cross_source_reuse_as_update(initialized_workspace, monke
 
 
 def test_batch_scoring_reuses_inputs_without_changing_canonical_scores(initialized_workspace, monkeypatch):
-    from jobpipe import knowledge, eligibility
+    from jobpipe.assessment import knowledge, eligibility
     first = db.insert_job(manual("First Labs", "https://careers.example.test/jobs/first"))
     second = db.insert_job({**manual("Second Labs", "https://careers.example.test/jobs/second"), "description": "Backend software development."})
     expected = {jid: services.job_score(db.get_job(jid)) for jid in (first, second)}

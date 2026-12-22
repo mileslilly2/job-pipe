@@ -8,7 +8,8 @@ import pytest
 import yaml
 from pydantic import ValidationError
 
-from jobpipe import applicant_profile as ap, db, services
+from jobpipe import db, services
+import jobpipe.applicant.profile as ap
 from jobpipe.applicant_models import FactProposal, SECTIONS
 from jobpipe.cli import app
 

@@ -11,7 +11,7 @@ def _set_packaged_sources(monkeypatch, tmp_path: Path, content: str) -> Path:
     pkg_dir = tmp_path / "pkg"
     (pkg_dir / "data").mkdir(parents=True)
     (pkg_dir / "data" / "job_sources.yaml").write_text(content, encoding="utf-8")
-    monkeypatch.setattr("jobpipe.ingest.package_dir", lambda: pkg_dir)
+    monkeypatch.setattr("jobpipe.discovery.ingest.package_dir", lambda: pkg_dir)
     return pkg_dir
 
 
@@ -107,7 +107,7 @@ def test_resolve_job_sources_does_not_fallback_when_workspace_disables_all_sourc
 
 
 def test_ingest_uses_built_in_sources_when_workspace_file_is_missing(workspace, runner, monkeypatch, tmp_path) -> None:
-    monkeypatch.setattr("jobpipe.cli._ensure_workspace", lambda: init_database())
+    monkeypatch.setattr("jobpipe.interfaces.cli.app._ensure_workspace", lambda: init_database())
     _set_packaged_sources(
         monkeypatch,
         tmp_path,
@@ -147,7 +147,7 @@ def test_ingest_uses_built_in_sources_when_workspace_file_is_missing(workspace, 
 
 
 def test_ingest_reports_no_config_when_workspace_and_built_ins_are_unavailable(workspace, runner, monkeypatch, tmp_path) -> None:
-    monkeypatch.setattr("jobpipe.cli._ensure_workspace", lambda: init_database())
+    monkeypatch.setattr("jobpipe.interfaces.cli.app._ensure_workspace", lambda: init_database())
     _set_packaged_sources(monkeypatch, tmp_path, "[]\n")
 
     result = runner.invoke(app, ["ingest"])
@@ -419,7 +419,7 @@ def test_search_profile_miles_loaded_from_packaged_data() -> None:
 
 
 def test_sources_import_pack_is_idempotent(initialized_workspace, runner, monkeypatch) -> None:
-    monkeypatch.setattr("jobpipe.cli._ensure_workspace", lambda: init_database())
+    monkeypatch.setattr("jobpipe.interfaces.cli.app._ensure_workspace", lambda: init_database())
     Path("data/job_sources.yaml").write_text("[]\n", encoding="utf-8")
 
     first = runner.invoke(app, ["sources", "import-pack", "data_engineering"])

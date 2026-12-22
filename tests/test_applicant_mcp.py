@@ -14,7 +14,9 @@ from mcp import Client
 from mcp.client.stdio import StdioServerParameters
 import pytest
 
-from jobpipe import applicant_profile as ap, db, services
+from jobpipe import db
+import jobpipe.applicant.profile as ap
+import jobpipe.use_cases.services as services
 from jobpipe.mcp_server import create_server
 from test_applicant_profile import applicant_workspace, canonical_applicant, synthetic_job
 

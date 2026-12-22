@@ -31,7 +31,7 @@ def test_batch_review_processes_save_package_apply_and_skip_paths(initialized_wo
     skip_id = _insert_job("batch-skip", "Delta Works", "Senior Manager", 80, "https://example.com/skip")
 
     opened_urls: list[str] = []
-    monkeypatch.setattr("jobpipe.cli.open_url", lambda url: opened_urls.append(url) or True)
+    monkeypatch.setattr("jobpipe.interfaces.cli.app.open_url", lambda url: opened_urls.append(url) or True)
 
     result = runner.invoke(app, ["batch-review"], input="s\n\n\np\n\n\na\n\n\ny\nk\n\n\n")
     assert result.exit_code == 0, result.stdout

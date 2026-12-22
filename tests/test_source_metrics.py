@@ -126,13 +126,13 @@ def test_latest_run_skips_aborted_and_running_runs(initialized_workspace, runner
 
 
 def test_ingest_abort_is_recorded(initialized_workspace, runner, monkeypatch):
-    import jobpipe.db as db
+    import jobpipe.discovery.service as discovery_service
     import jobpipe.providers as providers
     configure(source())
     monkeypatch.setitem(providers.PROVIDER_FETCHERS, "greenhouse", lambda _: [posting()])
     def fail(*args, **kwargs):
         raise RuntimeError("database insertion failed")
-    monkeypatch.setattr(db, "insert_job", fail)
+    monkeypatch.setattr(discovery_service, "insert_job", fail)
     result = runner.invoke(app, ["ingest"])
     assert result.exit_code != 0
     report = build_source_metrics([source()])
@@ -247,7 +247,7 @@ def test_reporting_is_read_only_without_database(workspace, runner):
 
 
 def test_trial_real_adapter_production_filter_and_zero_writes(initialized_workspace, runner, monkeypatch):
-    import jobpipe.providers.greenhouse as greenhouse
+    import jobpipe.discovery.providers.greenhouse as greenhouse
     acme = source()
     configure(acme)
     monkeypatch.setattr(greenhouse, "_fetch_json", lambda _: {"jobs": [
@@ -293,7 +293,7 @@ def test_trial_disabled_source_no_database_no_config_changes(workspace, runner, 
 
 
 def test_trial_real_lever_adapter_without_database(workspace, runner, monkeypatch):
-    import jobpipe.providers.lever as lever
+    import jobpipe.discovery.providers.lever as lever
     configure(source("beta", "Beta", "lever"))
     monkeypatch.setattr(lever, "_fetch_with_fallback", lambda _: [dict(
         id="lever-1", text="Junior Data Engineer", categories={"location": "Remote"},

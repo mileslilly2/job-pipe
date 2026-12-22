@@ -14,9 +14,16 @@ Job Pipe is a local-first CLI, local web dashboard, and stdio MCP server for rep
 - Update `docs/ARCHITECTURE.md` and the relevant supporting guide when behavior, permissions, schemas, state transitions, or recovery rules change.
 
 ## Repository Layout
-- `jobpipe/` core package: CLI, MCP server, scoring, eligibility, ingest/verification, packaging, execution, tracker, and workflow code.
-- `jobpipe/mcp_server.py` fixed stdio MCP registry and startup capability policy.
-- `jobpipe/providers/` provider adapters for Greenhouse and Lever.
+- `jobpipe/core/` shared models and strict request bases, utilities, errors, and SQLite persistence/schema.
+- `jobpipe/applicant/` applicant profile state, verified fact contracts, and legacy profile parsing.
+- `jobpipe/assessment/` job requirements, classification, eligibility, scoring, ranking, and status interpretation.
+- `jobpipe/discovery/` ingestion, providers, observations, discovery index, and verification.
+- `jobpipe/preparation/` résumé tailoring, readiness, packets, and generated bundles.
+- `jobpipe/application/` application tracking, exports, browser contracts, and supervised execution.
+- `jobpipe/inbox/`, `jobpipe/workflows/`, and `jobpipe/analytics/` inbox synchronization, orchestration, and reporting.
+- `jobpipe/use_cases/` shared adapter-facing operations; `jobpipe/interfaces/` CLI, MCP, web, and agent contracts.
+- `jobpipe/workers/` subprocess entry points. Root-level modules remain transitional import/launch facades; canonical code imports subsystem paths. The code package `application/` is singular; workspace artifacts remain under `applications/`.
+- `jobpipe/interfaces/mcp_server.py` owns the fixed stdio MCP registry and startup capability policy; `jobpipe/mcp_server.py` preserves the existing module launch path.
 - `data/` workspace configuration and derived state: job sources, search profiles, source packs, knowledge graph, learned weights, and legacy candidate profile.
 - `role_packs/` role-specific prompt/tailoring packs.
 - `templates/` markdown/Jinja templates for generated packets/notes.

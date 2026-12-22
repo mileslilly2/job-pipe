@@ -5,7 +5,8 @@ from pathlib import Path
 import sys
 import pytest
 
-from jobpipe import db, inbox
+from jobpipe import db
+import jobpipe.inbox.service as inbox
 from jobpipe.discovery_index import add_observation, search
 from jobpipe.inbox_extract import extract
 

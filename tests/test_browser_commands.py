@@ -26,9 +26,9 @@ def test_browser_open_opens_folder_url_and_copies_requested_files(initialized_wo
     opened_paths: list[str] = []
     copied: list[str] = []
 
-    monkeypatch.setattr("jobpipe.cli.open_url", lambda url: opened_urls.append(url) or True)
-    monkeypatch.setattr("jobpipe.cli.open_path", lambda path: opened_paths.append(str(path)) or True)
-    monkeypatch.setattr("jobpipe.cli.copy_file", lambda path: copied.append(Path(path).name) or True)
+    monkeypatch.setattr("jobpipe.interfaces.cli.app.open_url", lambda url: opened_urls.append(url) or True)
+    monkeypatch.setattr("jobpipe.interfaces.cli.app.open_path", lambda path: opened_paths.append(str(path)) or True)
+    monkeypatch.setattr("jobpipe.interfaces.cli.app.copy_file", lambda path: copied.append(Path(path).name) or True)
 
     result = runner.invoke(app, ["browser-open", str(job_id), "--copy", "resume", "--copy", "cover-note"])
     assert result.exit_code == 0, result.stdout

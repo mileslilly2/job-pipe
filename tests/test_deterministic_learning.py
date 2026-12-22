@@ -10,19 +10,19 @@ from jobpipe.utils import db_path, data_dir
 @pytest.fixture
 def test_db(tmp_path):
     db_file = tmp_path / "test_jobpipe.db"
-    import jobpipe.utils
-    import jobpipe.db
-    original_utils_db_path = jobpipe.utils.db_path
-    original_db_db_path = jobpipe.db.db_path
+    import jobpipe.core.utils
+    import jobpipe.core.persistence.database
+    original_utils_db_path = jobpipe.core.utils.db_path
+    original_db_db_path = jobpipe.core.persistence.database.db_path
     
-    jobpipe.utils.db_path = lambda: db_file
-    jobpipe.db.db_path = lambda: db_file
+    jobpipe.core.utils.db_path = lambda: db_file
+    jobpipe.core.persistence.database.db_path = lambda: db_file
     
     init_database(db_file)
     yield db_file
     
-    jobpipe.utils.db_path = original_utils_db_path
-    jobpipe.db.db_path = original_db_db_path
+    jobpipe.core.utils.db_path = original_utils_db_path
+    jobpipe.core.persistence.database.db_path = original_db_db_path
 
 def test_feedback_recording(test_db):
     job_id = insert_job({"title": "Test Job", "company": "Test Co", "provider": "test", "external_id": "123"})
@@ -35,8 +35,8 @@ def test_feedback_recording(test_db):
 
 def test_learned_weight_generation(test_db, tmp_path):
     import jobpipe.learn
-    original_weights_file = jobpipe.learn.WEIGHTS_FILE
-    jobpipe.learn.WEIGHTS_FILE = tmp_path / "learned_weights.yaml"
+    original_weights_file = jobpipe.assessment.learning.WEIGHTS_FILE
+    jobpipe.assessment.learning.WEIGHTS_FILE = tmp_path / "learned_weights.yaml"
     
     # Use 3 DIFFERENT jobs to test accumulation
     for i in range(3):
@@ -83,7 +83,7 @@ def test_learned_weight_generation(test_db, tmp_path):
     assert weights["role_families"]["python_automation"] == 4 # 6 - 2
     assert weights["keywords"]["python"] == 2 # 3 - 1
     
-    jobpipe.learn.WEIGHTS_FILE = original_weights_file
+    jobpipe.assessment.learning.WEIGHTS_FILE = original_weights_file
 
 def test_scoring_with_learned_adjustments():
     # Use a description that clearly matches backend_api and NOT python_automation

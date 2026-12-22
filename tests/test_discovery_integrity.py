@@ -15,13 +15,15 @@ from mcp.client.stdio import StdioServerParameters
 import pytest
 import yaml
 
-from jobpipe import db, discovery_service as discovery, services
+from jobpipe import db
+import jobpipe.discovery.service as discovery
+import jobpipe.use_cases.services as services
 from jobpipe.catalog import load_search_profile
-from jobpipe.eligibility import ApplicantFacts, assess_eligibility
+from jobpipe.assessment.eligibility import ApplicantFacts, assess_eligibility
 from jobpipe.mcp_server import CapabilityPolicy
 from jobpipe.models import DiscoveredJob, JobSource, SearchProfile
 from jobpipe.source_metrics import build_source_metrics
-from jobpipe.utils import package_dir
+from jobpipe.core.utils import package_dir
 
 
 def snapshot(path):

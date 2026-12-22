@@ -3,7 +3,10 @@ from __future__ import annotations
 
 import yaml
 
-from jobpipe import application_execution as execution, db, verification, workflow_runs as workflow
+from jobpipe import db
+import jobpipe.application.execution as execution
+import jobpipe.discovery.verification as verification
+import jobpipe.workflows.runs as workflow
 from jobpipe.models import DiscoveredJob
 from test_applicant_profile import applicant_workspace, canonical_applicant
 from test_workflow_runs import workflow_workspace
@@ -170,7 +173,7 @@ def test_source_fair_suitability_gates_and_evidence(workflow_workspace, monkeypa
     jobs["uncertain"] = [posting("uncertain", 501, "Junior Software Engineer", "Remote",
         "Required Qualifications: Python development; 1 year experience.")]
     all_jobs = {int(job.external_id): job for group in jobs.values() for job in group}
-    monkeypatch.setattr("jobpipe.providers.discover_jobs", lambda source: jobs[source.board_token])
+    monkeypatch.setattr("jobpipe.discovery.providers.discover_jobs", lambda source: jobs[source.board_token])
 
     def transport(url):
         external_id = int(url.split("/jobs/")[-1].split("?")[0])
@@ -287,7 +290,7 @@ def test_false_positive_roles_and_experience_conflicts_are_reviewed(workflow_wor
             description="Required: Python development and 8 years of experience."),
     ]
     by_id = {int(job.external_id): job for job in jobs}
-    monkeypatch.setattr("jobpipe.providers.discover_jobs", lambda _source: jobs)
+    monkeypatch.setattr("jobpipe.discovery.providers.discover_jobs", lambda _source: jobs)
 
     def transport(url):
         jid = int(url.split("/jobs/")[-1].split("?")[0])

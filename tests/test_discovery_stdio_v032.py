@@ -69,8 +69,8 @@ def test_two_real_stdio_sessions(initialized_workspace, monkeypatch):
     (mock_dir / "sitecustomize.py").write_text('''
 import json, os, socket
 from pathlib import Path
-import jobpipe.inbox as inbox
-import jobpipe.providers.greenhouse as greenhouse
+import jobpipe.inbox.service as inbox
+import jobpipe.discovery.providers.greenhouse as greenhouse
 def forbidden(*args, **kwargs):
     raise AssertionError("Unexpected network access")
 socket.socket.connect = forbidden

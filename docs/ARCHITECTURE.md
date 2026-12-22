@@ -77,6 +77,147 @@ same services. The MCP server has no remote endpoint, hosted authentication
 layer, arbitrary HTTP/path/SQL/shell tool, or LLM. See
 [AGENT_INTERFACE.md](AGENT_INTERFACE.md).
 
+## Python package boundaries and compatibility
+
+Job-Pipe is a modular monolith. The packages group existing responsibilities;
+they do not add a runtime service boundary or a second implementation of an
+algorithm.
+
+```text
+jobpipe/
+  core/                 models, strict request bases, path/time helpers, errors, SQLite and schema
+  applicant/            verified fact contracts, profile state, legacy inputs
+  assessment/           job facts, experience requirements, classification,
+                        eligibility, scoring, search and status interpretation
+  configuration/        workspace and packaged source/profile configuration
+  discovery/            providers, ingestion, observations, index and verification
+  inbox/                read-only inbox extraction and synchronization
+  preparation/          résumé tailoring, packets, bundles and readiness
+  application/          tracker, exports, browser contracts and supervised execution
+  workflows/            shortlist and durable workflow orchestration
+  analytics/            pipeline report and source-run measurements
+  use_cases/            shared initialization and adapter-facing operations
+  interfaces/           CLI, web, MCP and versioned agent contracts
+  workers/              subprocess entry points for discovery, inbox and workflows
+  data/ role_packs/ templates/   packaged configuration and render resources
+```
+
+The code package `jobpipe.application` is singular. The workspace directory
+`applications/` remains the generated-bundle location. Applicant knowledge is
+separate from job assessment and preparation: verified fact types, profile
+state and legacy applicant parsing live under `applicant`; job-description
+facts, extracted experience requirements and the role/goal knowledge graph
+remain under `assessment`; document curation and generated artifacts live under
+`preparation`. This follows their current inputs and callers and leaves the
+applicant boundary ready to hold future résumé and portfolio evidence without
+making generated bundles authoritative applicant records.
+
+The dependency direction is:
+
+```mermaid
+flowchart TD
+    adapters["CLI, web and MCP adapters"] --> use_cases["Shared use cases"]
+    adapters --> workflows["Workflow orchestration"]
+    adapters --> domains["Applicant, assessment, preparation, application, discovery, inbox and analytics"]
+    workers["Worker entry points"] --> discovery["Discovery"]
+    workers --> inbox["Inbox"]
+    workers --> workflows
+    workflows --> domains
+    domains --> core["Core contracts, models, utilities and persistence"]
+    domains --> config["Workspace and packaged configuration"]
+```
+
+Adapters call shared use cases and subsystem APIs. Subsystems import canonical
+paths under `jobpipe.<subsystem>` and `jobpipe.core`; they do not import the
+root-level compatibility facades such as `jobpipe.services` or `jobpipe.db`.
+`workflows` is the top-level orchestration area and can call shared application
+use cases. Shared strict input bases now live in `jobpipe.core.contracts`, so
+domain request models do not import MCP schemas. The module import graph,
+including function-local imports, has no strongly connected components.
+Package-level peer dependencies remain where behavior crosses responsibilities:
+assessment queries use preparation's artifact-path resolver; discovery records
+ingest measurements through analytics and verification uses shortlist
+suitability; analytics reads discovery run records. These are explicit coupling
+points to watch if those responsibilities change. SQLite DDL remains
+byte-for-byte equal to the pre-refactor schema strings; initialization still
+composes the same schema, additive migrations and discovery backfill.
+
+### Transitional import map
+
+The old flat paths continue to re-export their existing module-level names from
+the canonical modules. These facades contain no duplicate algorithms and are
+not used by canonical subsystem code. `jobpipe.analytics` and `jobpipe.inbox`
+are package roots that preserve their former module-level exports; the old
+`analytics.py` and `inbox.py` files no longer compete with package directories.
+
+| Existing import path | Canonical path |
+| --- | --- |
+| `jobpipe.agent_models` | `jobpipe.interfaces.contracts.agent` |
+| `jobpipe.analytics` | `jobpipe.analytics` package; implementation in `jobpipe.analytics.report` |
+| `jobpipe.applicant_cli` | `jobpipe.interfaces.cli.applicant` |
+| `jobpipe.applicant_models` | `jobpipe.applicant.models` |
+| `jobpipe.applicant_profile` | `jobpipe.applicant.profile` |
+| `jobpipe.applicant_schema` | `jobpipe.core.persistence.schema` |
+| `jobpipe.application_browser` | `jobpipe.application.browser_contract` |
+| `jobpipe.application_execution` | `jobpipe.application.execution` |
+| `jobpipe.application_package` | `jobpipe.preparation.package`; legacy profile types in `jobpipe.applicant.legacy` |
+| `jobpipe.browser` | `jobpipe.interfaces.local_browser` |
+| `jobpipe.catalog` | `jobpipe.configuration.catalog` |
+| `jobpipe.classification` | `jobpipe.assessment.classification` |
+| `jobpipe.classification_audit` | `jobpipe.assessment.classification_audit` |
+| `jobpipe.classify` | `jobpipe.assessment.role_pack_classifier` |
+| `jobpipe.cli` | `jobpipe.interfaces.cli.app` |
+| `jobpipe.db` | `jobpipe.core.persistence`, `jobpipe.discovery.index`, `jobpipe.assessment.search`, and `jobpipe.use_cases.initialize` |
+| `jobpipe.discovery_cli` | `jobpipe.interfaces.cli.discovery` |
+| `jobpipe.discovery_index` | `jobpipe.discovery.index` |
+| `jobpipe.discovery_models` | `jobpipe.discovery.models` |
+| `jobpipe.discovery_service` | `jobpipe.discovery.service` |
+| `jobpipe.discovery_worker` | `jobpipe.workers.discovery` |
+| `jobpipe.eligibility` | `jobpipe.applicant.models` and `jobpipe.assessment.eligibility` |
+| `jobpipe.execution_models` | `jobpipe.application.models` |
+| `jobpipe.experience` | `jobpipe.assessment.experience` |
+| `jobpipe.export` | `jobpipe.application.export` |
+| `jobpipe.facts` | `jobpipe.assessment.facts` |
+| `jobpipe.false_negative` | `jobpipe.discovery.audit` |
+| `jobpipe.greenhouse_browser` | `jobpipe.application.greenhouse_browser` |
+| `jobpipe.inbox` | `jobpipe.inbox` package; implementation in `jobpipe.inbox.service` |
+| `jobpipe.inbox_extract` | `jobpipe.inbox.extraction` |
+| `jobpipe.inbox_worker` | `jobpipe.workers.inbox` |
+| `jobpipe.ingest` | `jobpipe.discovery.ingest` |
+| `jobpipe.job_requirements` | `jobpipe.assessment.job_requirements` |
+| `jobpipe.knowledge` | `jobpipe.assessment.knowledge` |
+| `jobpipe.learn` | `jobpipe.assessment.learning` |
+| `jobpipe.mcp_server` | `jobpipe.interfaces.mcp_server` (launcher preserved) |
+| `jobpipe.models` | `jobpipe.core.models` |
+| `jobpipe.packet` | `jobpipe.preparation.packet` |
+| `jobpipe.parse` | `jobpipe.discovery.parse` |
+| `jobpipe.providers` | `jobpipe.discovery.providers` |
+| `jobpipe.readiness` | `jobpipe.preparation.readiness` |
+| `jobpipe.recommend` | `jobpipe.assessment.recommendation` |
+| `jobpipe.resume_document` | `jobpipe.preparation.resume_document` |
+| `jobpipe.retry_approval` | `jobpipe.application.retry_approval` |
+| `jobpipe.score` | `jobpipe.assessment.score` |
+| `jobpipe.services` | `jobpipe.use_cases.services` |
+| `jobpipe.shortlist` | `jobpipe.workflows.shortlist` |
+| `jobpipe.source_display` | `jobpipe.interfaces.cli.source_display` |
+| `jobpipe.source_metrics` | `jobpipe.analytics.source_metrics` |
+| `jobpipe.tailor` | `jobpipe.preparation.tailor` |
+| `jobpipe.tracker` | `jobpipe.application.tracker` |
+| `jobpipe.utils` | `jobpipe.core.utils` |
+| `jobpipe.verification` | `jobpipe.discovery.verification` |
+| `jobpipe.web` | `jobpipe.interfaces.web` |
+| `jobpipe.workflow` | `jobpipe.workflows.buckets` |
+| `jobpipe.workflow_cli` | `jobpipe.interfaces.cli.workflow` |
+| `jobpipe.workflow_models` | `jobpipe.workflows.models` |
+| `jobpipe.workflow_runs` | `jobpipe.workflows.runs` |
+| `jobpipe.workflow_suitability` | `jobpipe.workflows.suitability` |
+| `jobpipe.workflow_worker` | `jobpipe.workers.workflow` |
+
+`jobpipe.providers.greenhouse` and `jobpipe.providers.lever` remain direct
+compatibility adapters for `jobpipe.discovery.providers.greenhouse` and
+`jobpipe.discovery.providers.lever`. Existing `jobpipe.cli:app` packaging and
+`python -m jobpipe.mcp_server` startup paths are unchanged.
+
 ## Workspace and data ownership
 
 | Layer | Location | Authority and purpose |
@@ -608,6 +749,17 @@ discovery/scoring/eligibility/preparation, no remote approval/submission path,
 no manufacture of human approval, no CAPTCHA/auth bypass, no implicit widening
 of MCP capabilities, and no exposure of workspace secrets or private records.
 Until such work exists, this integration must be treated as unimplemented.
+
+The approved package boundaries leave separate homes for the relevant future
+responsibilities: discovery observations and indexing belong under
+`jobpipe.discovery`; résumé curation belongs under `jobpipe.preparation`; and
+portfolio evidence belongs with versioned, provenance-bearing applicant
+knowledge under `jobpipe.applicant`. A future mileslilly.dev connector would
+need an explicit opt-in path that imports evidence as unverified until reviewed
+and accepted locally. Generated application bundles would remain derived
+artifacts, and an external portfolio would not become authoritative applicant
+state merely by being fetched. None of these integration or indexing changes
+is implemented by this refactor.
 
 ## Known limitations and boundaries
 

@@ -12,7 +12,8 @@ import yaml
 from mcp import Client
 from mcp.client.stdio import StdioServerParameters
 
-from jobpipe import applicant_profile, db, discovery_index
+from jobpipe import db, discovery_index
+import jobpipe.applicant.profile as applicant_profile
 from jobpipe.tracker import update_status
 
 
@@ -57,7 +58,7 @@ def test_independent_mcp_verification_to_review_workflow(initialized_workspace, 
     log_path = tmp_path / "transport.log"
     (mock_dir / "sitecustomize.py").write_text(f'''
 import json, os
-import jobpipe.verification as verification
+import jobpipe.discovery.verification as verification
 def fake(url):
     with open(os.environ["JOBPIPE_FAKE_TRANSPORT_LOG"], "a") as stream:
         stream.write(url + "\\n")
