@@ -204,6 +204,15 @@ def _countries(text: str) -> set[str]:
     return found
 
 
+def location_in_country(location: str | None, country: str) -> bool:
+    """Match a country code against explicit location text for discovery filters.
+
+    Unknown and worldwide-only text do not assert a specific country. This
+    predicate does not assess applicant authorization or employer restrictions.
+    """
+    return country in _countries(location or "")
+
+
 def _states(text: str) -> set[str]:
     """Return US state/DC codes mentioned as full names or uppercase codes.
 

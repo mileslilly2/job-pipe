@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: jobpipe
-Version: 0.3.2
+Version: 0.6.0
 Summary: Local-first CLI for repetitive job application preparation.
 Requires-Python: >=3.11
 Description-Content-Type: text/markdown

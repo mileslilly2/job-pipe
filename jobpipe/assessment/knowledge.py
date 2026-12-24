@@ -436,10 +436,8 @@ def _normalize_identifier(value: str) -> str:
 
 
 def _phrase_in_text(text: str, phrase: str) -> bool:
-    if not phrase:
-        return False
-    pattern = r"(?<!\w)" + re.escape(phrase) + r"(?!\w)"
-    return re.search(pattern, text) is not None
+    """Check a literal phrase with word boundaries, skipping absent phrases."""
+    return bool(phrase and phrase in text and re.search(r"(?<!\w)" + re.escape(phrase) + r"(?!\w)", text))
 
 
 def _first_matching_phrase(text: str, phrases: tuple[str, ...]) -> str | None:

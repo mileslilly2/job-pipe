@@ -177,7 +177,9 @@ def project(conn: Any, lead: dict[str, Any], *, profile: SearchProfile, weights:
     missing = list(lead.get("missing_fields", []))
     if tracker in SUBMITTED:
         queue = "followups"
-    elif tracker in INACTIVE or preference_reasons or eligibility["status"] == "ineligible" or links["link_status"] in {"verified_closed", "user_reported_dead"}:
+    elif (tracker in INACTIVE or preference_reasons or eligibility["status"] == "ineligible"
+          or lead.get("discovery_status") in {"closed", "unavailable", "expired"}
+          or links["link_status"] in {"verified_closed", "user_reported_dead"}):
         queue = "inactive"
     elif (missing or decision["uncertainties"] or duplicate_conflict
           or links["link_status"] not in {"verified_active", "employer_observed", "user_reported_open"}):
@@ -208,6 +210,7 @@ def search(*, view: str = "next", min_fit: int = 70, max_risk: int = 40, limit: 
     """Rank one bounded queue after applying evidence, tracker, and eligibility gates."""
     from jobpipe.assessment.learning import load_learned_weights
     from jobpipe.assessment.context import selected_profile
+    from jobpipe.discovery.availability import STATUS_SQL
     from jobpipe.core.errors import ServiceError
     if view not in VIEWS or not 1 <= limit <= 100 or not 0 <= offset <= 10000 or not 0 <= min_fit <= 100 or not 0 <= max_risk <= 100 or eligibility_status not in {"all", "eligible", "ineligible", "needs_review"}:
         raise ServiceError("invalid_arguments", "Invalid shortlist view, pagination, or score threshold.")
@@ -220,8 +223,9 @@ def search(*, view: str = "next", min_fit: int = 70, max_risk: int = 40, limit: 
     items = []
     counts = {key: 0 for key in ("next", "review", "followups", "inactive")}
     with closing(db.connect(mode="ro")) as conn:
-        for row in conn.execute(f"SELECT payload FROM {table} ORDER BY discovery_id"):
-            item = project(conn, json.loads(row[0]), profile=profile, weights=weights, include_private=include_private,
+        for row in conn.execute(f"SELECT payload, ({STATUS_SQL}) FROM {table} p ORDER BY discovery_id"):
+            lead = json.loads(row[0]) | {"discovery_status": row[1]}
+            item = project(conn, lead, profile=profile, weights=weights, include_private=include_private,
                            catalog=catalog, applicant_context=applicant_context, score_view=view)
             counts[item["queue"]] += 1
             if eligibility_status != "all" and item["eligibility"]["status"] != eligibility_status:

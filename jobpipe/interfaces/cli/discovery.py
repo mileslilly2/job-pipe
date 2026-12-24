@@ -42,6 +42,9 @@ def _output(value, as_json: bool) -> None:
         for item in value["items"]:
             if "discovery_id" in item:
                 typer.echo(f"{item['discovery_id']}: {item.get('title') or 'Untitled'} — {item.get('company') or 'Unknown company'} ({item.get('discovery_status')})")
+                if item.get("fit_score") is not None:
+                    typer.echo(f"  Fit {item['fit_score']} · application {item.get('application_status') or 'untracked'}"
+                               f" · method {item.get('application_method', 'unknown')}")
                 if item.get("sources"):
                     typer.echo("  Sources: " + ", ".join(item["sources"]))
                 if item.get("apply_url") or item.get("source_url"):
@@ -71,12 +74,18 @@ def search(query: str = typer.Argument(None), company: str = None, role_family: 
            sort_by: str = typer.Option("relevance"), include_eligibility: bool = False,
            remote: Optional[bool] = typer.Option(None, "--remote/--not-remote"),
            date_from: str = None, date_to: str = None,
-           limit: int = typer.Option(20, min=1, max=100), offset: int = typer.Option(0, min=0, max=10000),
+           title: str = None, skill: str = None, posted_since: str = None,
+           application_status: str = None, min_fit: int = typer.Option(None, min=0, max=100),
+           shortlist: bool = False, remote_country: str = None,
+           limit: int = typer.Option(20, min=1, max=100), offset: int = typer.Option(0, min=0),
            as_json: bool = typer.Option(False, "--json")) -> None:
+    """Search the full discovery corpus, or rank job leads for manual review."""
     value = _run(discovery_index.search, query=query, company=company, role_family=role_family, source=source,
                  location=location, employment_type=employment_type, discovery_status=discovery_status,
                  filter_outcome=filter_outcome, limit=limit, offset=offset, include_private=True,
-                 sort_by=sort_by, include_eligibility=include_eligibility, remote=remote, date_from=date_from, date_to=date_to)
+                 sort_by=sort_by, include_eligibility=include_eligibility, remote=remote, date_from=date_from, date_to=date_to,
+                 title=title, skill=skill, posted_since=posted_since, application_status=application_status,
+                 min_fit=min_fit, shortlist=shortlist, remote_country=remote_country)
     _output(value, as_json)
 
 
@@ -86,6 +95,12 @@ def show(discovery_id: int = typer.Argument(..., min=1), limit: int = typer.Opti
     value = _run(discovery_index.get_discovery, discovery_id, include_private=True)
     value["evidence"] = _run(discovery_index.get_evidence, discovery_id, include_private=True, limit=limit, offset=offset)
     _output(value, as_json)
+
+
+@discovery_app.command("status")
+def discovery_status(run_id: int = typer.Option(None, min=1), as_json: bool = typer.Option(False, "--json")) -> None:
+    """Report source-run measurements and the visible opportunity corpus."""
+    _output(_run(services.get_discovery_status, run_id, include_private=True, include_eligibility=True), as_json)
 
 
 @discovery_app.command("sources")

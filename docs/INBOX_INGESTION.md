@@ -136,3 +136,8 @@ The classifier treats the explicit title "Salesforce Developer" as software
 engineering. "Applied AI Engineer" alone does not identify a specific machine
 learning, research, or evaluation role, so it remains `other` without further
 classification evidence.
+
+Explicit compensation, posting dates and requirements in supported alert cards
+can populate the inbox-inclusive index. Message receipt time is retained as
+email evidence. A date from an alert does not establish availability, and
+inbox-derived fields stay behind the existing inbox-read capability.

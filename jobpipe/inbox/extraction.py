@@ -7,6 +7,7 @@ from email.utils import parseaddr
 from html.parser import HTMLParser
 import re
 from typing import Any
+from jobpipe.discovery.providers.normalization import utc_date
 from jobpipe.discovery.index import _alert_identity, normalize_url
 
 MAX_TEXT = 1024 * 1024
@@ -322,10 +323,17 @@ def normalize_card(label: str, url: str) -> dict[str, Any]:
     lines = [piece.strip() for line in lines for piece in re.split(r"(?=[🏢📍📄🕐])", line) if piece.strip()]
     title = lines[0] if lines else ""
     fields: dict[str, Any] = {}
+    field_patterns = (
+        (r"^(?:🏢|company:)\s*", "company"), (r"^(?:📍|location:)\s*", "location"),
+        (r"^(?:📄|employment type:)\s*", "employment_type"),
+        (r"^(?:salary:|compensation:)\s*", "salary_text"),
+        (r"^posted:\s*", "posted_at"), (r"^requirements:\s*", "requirements"),
+    )
     for line in lines[1:]:
-        for pattern, name in ((r"^(?:🏢|company:)\s*", "company"), (r"^(?:📍|location:)\s*", "location"), (r"^(?:📄|employment type:)\s*", "employment_type")):
+        for pattern, name in field_patterns:
             if re.match(pattern, line, re.I):
-                fields[name] = re.sub(pattern, "", line, flags=re.I).strip() or None
+                value = re.sub(pattern, "", line, flags=re.I).strip()
+                fields[name] = utc_date(value) if name == "posted_at" else value or None
     ambiguous_initial = False
     if fields.get("company") and "🏢" in raw:
         initial = re.search(r"\s+([A-Za-z])$", title)
@@ -350,6 +358,7 @@ def normalize_card(label: str, url: str) -> dict[str, Any]:
     remote = re.search(r"\b(remote|hybrid|on[ -]?site)\b", remote_text, re.I)
     if remote:
         fields["remote_type"] = remote.group(1).lower()
+        fields["remote"] = fields["remote_type"] == "remote"
     method = ("linkedin_card_parser" if _alert_identity(normalize_url(url)) else
               "vaia_card_parser" if any(x in raw for x in ("🏢", "📍", "📄")) else "generic_link_parser")
     provenance = {key: {"source_type": "gmail", "extraction_method": method, "evidence_status": "email_derived_unverified"}
@@ -386,7 +395,10 @@ def extract(message: dict[str, Any]) -> dict[str, Any]:
                 continue
             if not label or len(label) < 4 or re.search(r"^(?:view|apply|unsubscribe|privacy|settings|see all|learn more|logo)\b", label, re.I):
                 continue
-            if not re.search(r"\b(?:engineer|developer|analyst|specialist|support|technician|contractor|architect|manager|consultant|designer|scientist|evaluator|automation|operator)\b", label, re.I):
+            # Identified listing permalinks can carry any occupation. Generic
+            # mail links still need card structure or a job-title signal.
+            if not (_alert_identity(normalize_url(url)) or re.search(r"(?:🏢|company:|\s(?:at|@)\s)", label, re.I)
+                    or re.search(r"\b(?:engineer|developer|analyst|specialist|support|technician|contractor|architect|manager|consultant|designer|scientist|evaluator|automation|operator)\b", label, re.I)):
                 continue
             # Recognize explicit title/company separators only; never infer a company.
             candidate = normalize_card(label, url)

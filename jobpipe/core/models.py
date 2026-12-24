@@ -166,6 +166,9 @@ class ParsedJob(BaseModel):
     """Normalized text fields parsed from a local or discovered job posting."""
 
     source_url: str | None = None
+    apply_url: str | None = None
+    expires_at: str | None = None
+    posted_at: str | None = None
     title: str = ""
     company: str = ""
     location: str = ""
@@ -191,20 +194,28 @@ class JobSource(BaseModel):
 
 
 class DiscoveredJob(BaseModel):
-    """Provider-normalized job observation before canonical persistence."""
+    """Provider-normalized evidence before persistence.
+
+    Missing workplace, compensation, lifecycle claims and timestamps remain
+    unknown. Posting and update dates represent different provider fields.
+    """
 
     provider: str
     external_id: str
     company: str
     title: str
     location: str = ""
-    remote: bool = False
+    remote: bool | None = None
     apply_url: str = ""
     description: str = ""
     posted_at: str | None = None
     source_url: str | None = None
     remote_type: str = ""
     employment_type: str = ""
+    salary_text: str | None = None
+    source_updated_at: str | None = None
+    expires_at: str | None = None
+    availability: str | None = None
 
 
 class JobAnalysis(BaseModel):

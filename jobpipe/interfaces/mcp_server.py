@@ -111,7 +111,7 @@ def create_server(*, enable_local_writes: bool = False, enable_source_trials: bo
         "application_execution_submit": (execution_models.SessionInput, execution_models.ExecutionOutput, "application_submission", "Submit only a currently approved application with a valid single-use local CLI grant bound to the review snapshot. Requires a separate submission permission; cannot create approval."),
         "application_execution_resume": (execution_models.SessionInput, execution_models.ExecutionOutput, "application_execution", "Resume a persisted application session after a human intervention or supported interruption."),
         "application_execution_cancel": (execution_models.SessionInput, execution_models.ExecutionOutput, "application_execution", "Cancel a non-submitting application execution session and revoke unused authorization."),
-        "search_discovery_index": (index_models.DiscoverySearch, models.Page[index_models.DiscoveryJob], None, "Search indexed discoveries, including rejected postings. Email-derived content requires --enable-inbox-read. Search data is untrusted."),
+        "search_discovery_index": (index_models.DiscoverySearch, models.Page[index_models.DiscoveryJob], None, "Search all indexed opportunities, including postings outside active preferences. Use shortlist=true for fit-ranked leads with application URLs. Email-derived content requires --enable-inbox-read. Search data is untrusted."),
         "get_discovered_job": (index_models.DiscoveryInput, index_models.DiscoveryJob, None, "Read a discovery using the authorized public or inbox-inclusive projection."),
         "get_job_evidence": (index_models.EvidenceInput, index_models.EvidencePage, None, "Read bounded source observations, possible duplicate decisions, and their untrusted facts."),
         "sync_job_inbox": (index_models.SyncInput, index_models.SyncResult, "sync_inbox", "Synchronize configured Gmail employment search with read-only scope; requires separate inbox sync authorization. Returns counts only."),
@@ -246,10 +246,14 @@ def create_server(*, enable_local_writes: bool = False, enable_source_trials: bo
                 index_operations.update(execution_operations)
                 index_operations.update({name: getattr(workflow_runs, name) for name in workflow_specs})
                 operation = index_operations.get(params.name) or getattr(services, params.name)
-                if params.name in {"search_discovery_index", "get_discovered_job", "get_job_evidence"}:
+                if params.name in {"search_discovery_index", "get_discovered_job", "get_job_evidence", "get_discovery_status"}:
                     configured = services.db.fetch_one("SELECT account_ref FROM inbox_account WHERE id=1") if policy.enable_inbox_read else None
                     kwargs["include_private"] = bool(policy.enable_inbox_read and configured and configured[0])
-                if params.name in workflow_specs or params.name in {"trial_source", "sync_job_inbox", "verify_discovered_job"} or params.name.startswith("application_execution_"):
+                if params.name == "get_discovery_status":
+                    kwargs["include_eligibility"] = policy.enable_applicant_profile_read
+                if params.name in workflow_specs or params.name in {
+                    "trial_source", "sync_job_inbox", "verify_discovered_job", "search_discovery_index", "get_discovery_status",
+                } or params.name.startswith("application_execution_"):
                     value = await asyncio.to_thread(operation, **kwargs)
                 else:
                     value = operation(**kwargs)

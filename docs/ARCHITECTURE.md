@@ -138,9 +138,9 @@ Package-level peer dependencies remain where behavior crosses responsibilities:
 assessment queries use preparation's artifact-path resolver; discovery records
 ingest measurements through analytics and verification uses shortlist
 suitability; analytics reads discovery run records. These are explicit coupling
-points to watch if those responsibilities change. SQLite DDL remains
-byte-for-byte equal to the pre-refactor schema strings; initialization still
-composes the same schema, additive migrations and discovery backfill.
+points to watch if those responsibilities change. Initialization applies SQLite
+schema changes and discovery backfill in one transaction. The v0.6.0 schema
+adds per-source index measurements and updates discovery indexes and FTS triggers.
 
 ### Transitional import map
 
@@ -300,22 +300,28 @@ flowchart TD
 
 ### Discovery index
 
-Discovery is a separate layer from canonical jobs and applications:
+Discovery stores normalized Greenhouse, Lever, manual and Gmail evidence.
+A stable discovery ID identifies the opportunity; canonical members retain
+their own IDs and tracker history. Source identifiers and known posting URL
+variants establish identity. The index retains valid postings excluded by
+current role preferences and retains history when a posting can no longer
+be checked or has expired. Direct verification, applicant eligibility, fit
+and application method have independent semantics.
 
-- Indexed observations retain source category, actual source identifier,
-  document ID, timestamps, extracted facts, filter outcome, and history.
-- An ATS ingest indexes both accepted and rejected postings; only jobs passing
-  existing filters enter the canonical pipeline. Backfill of existing
-  canonical records creates saved-record observations and preserves the
-  canonical discovery timestamp separately from the backfill observation time.
-- Search is backed by SQLite FTS5 over titles, companies, descriptions, and
-  relevant metadata. Public and inbox-inclusive indexes/projections are
-  separate. Search supports source, employer, role/location/remote/type/status,
-  filter outcome, and date filters, with relevance order plus stable ID
-  tie-breaker or explicit canonical-fit ordering. Date filters apply to the
-  inclusive UTC last-observed date.
-- Evidence queries expose source records, field variations, and possible
-  duplicates. See [DISCOVERY_INDEX.md](DISCOVERY_INDEX.md).
+Public and inbox-inclusive FTS5 projections support combined filters and
+deterministic ranking. Relevance and recent searches page in SQLite. Fit
+ranking uses one profile, weight and knowledge snapshot per query and
+computes the canonical score over all matches. The MCP search handler runs
+off the stdio event loop. Manual-application links and supervised Greenhouse
+candidates share the discovery shortlist. Executor capabilities and approval
+continue to govern supervised applications.
+
+The configured ATS ingest worker commits normalized observations and scoped
+measurements per source. Source-run counts distinguish malformed rows from
+filter rejections and normalized observations from unique discoveries. Current
+index concentration and canonical tracker concentration are separate views.
+See [DISCOVERY_INDEX.md](DISCOVERY_INDEX.md) for query semantics, lifecycle,
+migration and provenance.
 
 ### Optional employment inbox
 

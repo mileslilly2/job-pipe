@@ -48,6 +48,8 @@ def record_source_run(run_id: int, report: SourceDiscoveryReport, *, inserted: i
 
     When a connection is supplied, this function leaves commit ownership to the
     caller. Without one, it opens and commits its own short-lived connection.
+    The legacy rejected count includes malformed rows to preserve its fetched
+    accounting invariant. The index measurement records each category separately.
     """
     with nullcontext(connection) if connection is not None else closing(connect()) as conn:
         if connection is None:
@@ -64,7 +66,7 @@ def record_source_run(run_id: int, report: SourceDiscoveryReport, *, inserted: i
                 inserted = excluded.inserted, updated = excluded.updated, indexed = excluded.indexed""",
             (run_id, report.label, report.source.provider, report.source.company,
              dump_json(report.source.model_dump()), report.status, report.error,
-             report.fetched_count, report.passed_count, report.rejected_count, inserted, updated, indexed),
+             report.fetched_count, report.passed_count, report.rejected_count + report.malformed_count, inserted, updated, indexed),
         )
 
 

@@ -15,50 +15,15 @@ from urllib.error import URLError
 from urllib.request import Request, urlopen
 
 from jobpipe.core.models import DiscoveredJob, JobSource
+from jobpipe.discovery.providers.normalization import field_text, normalize_rows, utc_date
 
 
 def fetch_greenhouse_jobs(source: JobSource) -> list[DiscoveredJob]:
-    """Fetch and normalize the jobs currently returned for a Greenhouse board.
+    """Fetch a board's public postings and retain its raw row count.
 
-    Source configuration:
-        ``board_token`` is preferred, with ``company_slug`` as the account
-        identifier fallback; at least one must be truthy. ``company`` labels
-        every result and falls back to that identifier. The identifier is
-        interpolated into the URL without escaping and must be URL-safe.
-
-    Network and pagination:
-        The adapter makes one HTTPS GET to Greenhouse's ``v1`` board endpoint
-        with ``content=true`` so job content is requested. It supplies only a
-        ``jobpipe/0.1`` User-Agent, uses standard ``urllib`` HTTP/TLS behavior,
-        and passes a 15-second timeout to ``urlopen``. There are no retries,
-        authentication headers, cursors, page loops, or pagination-link
-        handling; the result is limited to the jobs in that single response.
-
-    Returns:
-        A list in provider response order. A non-object JSON payload, or an
-        object without ``jobs``, produces an empty list. Each posting maps as
-        follows:
-
-        * ``provider`` is ``"greenhouse"`` and ``external_id`` is the
-          stringified Greenhouse ``id`` (or an empty string).
-        * ``title`` comes from ``title``; ``absolute_url`` supplies both
-          ``apply_url`` and ``source_url``.
-        * ``location`` is ``location.name`` for an object, or the stringified
-          scalar location. ``description`` is cleaned ``content``.
-        * ``remote`` is a case-insensitive substring heuristic over location
-          and description for ``remote``, ``work from home``, or ``anywhere``.
-        * ``posted_at`` is the stringified ``updated_at`` value, not a creation
-          timestamp. It is not parsed or unit/timezone converted.
-
-        Missing or falsy mapped values become empty strings. Row objects are
-        expected to support mapping access; malformed rows are not repaired.
-
-    Raises:
-        ValueError: If neither board identifier is configured.
-        RuntimeError: If the request raises ``URLError`` or ``TimeoutError``,
-            or JSON decoding raises ``ValueError``. The board identifier and
-            original exception details are included and the cause is chained.
-            Exceptions raised later during row normalization are not wrapped.
+    One 15-second GET requests content, with no pagination. Bad envelopes
+    fail the source, while malformed rows leave valid neighbors retrievable.
+    Greenhouse's update timestamp remains distinct from publication date.
     """
     # 1. Resolve the board identifier once, preferring the explicit token.
     board_token = source.board_token or source.company_slug
@@ -70,28 +35,38 @@ def fetch_greenhouse_jobs(source: JobSource) -> list[DiscoveredJob]:
         payload = _fetch_json(url)
     except (URLError, ValueError, TimeoutError) as exc:
         raise RuntimeError(f"Failed to fetch Greenhouse board {board_token}: {type(exc).__name__}: {exc}") from exc
-    jobs = payload.get("jobs", []) if isinstance(payload, dict) else []
+    jobs = payload.get("jobs") if isinstance(payload, dict) else None
     company = source.company or board_token
-    discovered: list[DiscoveredJob] = []
-    # 3. Normalize in place in response order, without filtering or deduplication.
-    for item in jobs:
-        location = _location_name(item.get("location"))
-        description = _clean_text(item.get("content") or "")
-        discovered.append(
-            DiscoveredJob(
-                provider="greenhouse",
-                external_id=str(item.get("id") or ""),
-                company=company,
-                title=str(item.get("title") or ""),
-                location=location,
-                remote=_is_remote(location, description),
-                apply_url=str(item.get("absolute_url") or ""),
-                description=description,
-                posted_at=str(item.get("updated_at") or ""),
-                source_url=str(item.get("absolute_url") or ""),
-            )
-        )
-    return discovered
+    return normalize_rows(jobs, lambda row: _normalize_posting(row, company))
+
+
+def _normalize_posting(item: dict, company: str) -> DiscoveredJob:
+    """Map explicit Greenhouse facts and retain HTML description sections."""
+    location = _location_name(item.get("location"))
+    description = _clean_text(field_text(item.get("content")))
+    return DiscoveredJob(
+        provider="greenhouse", external_id=str(item.get("id") or ""), company=company,
+        title=field_text(item.get("title")), location=location,
+        remote=(False if re.search(r"\b(?:hybrid|on[ -]?site)\b", location, re.I)
+                else True if _is_remote(location, "") else None),
+        apply_url=field_text(item.get("absolute_url")), description=description,
+        source_url=field_text(item.get("absolute_url")),
+        posted_at=utc_date(item.get("first_published")), source_updated_at=utc_date(item.get("updated_at")),
+        expires_at=utc_date(item.get("expires_at")),
+        availability="closed" if item.get("closed") is True or item.get("active") is False else None,
+        salary_text=field_text(item.get("salary")) or _pay_ranges(item.get("pay_input_ranges")),
+    )
+
+
+def _pay_ranges(ranges: object) -> str | None:
+    """Retain exposed Greenhouse compensation without guessing currency or term."""
+    if not isinstance(ranges, list):
+        return None
+    values = [
+        " ".join(str(row[key]) for key in ("currency_type", "min_cents", "max_cents") if row.get(key) is not None)
+        for row in ranges if isinstance(row, dict) and any(row.get(key) is not None for key in ("min_cents", "max_cents"))
+    ]
+    return "; ".join(f"{value} (minor units)" for value in values) or None
 
 
 def _fetch_json(url: str) -> dict:

@@ -323,9 +323,14 @@ def extract_profile_facts(profile: SearchProfile | None) -> ProfileFacts | None:
     )
 
 
-def build_fact_report(job: Any, profile: SearchProfile | None = None) -> FactReport:
-    """Compare job and profile facts and return the existing score adjustment."""
-    job_facts = extract_job_facts(job)
+def build_fact_report(job: Any, profile: SearchProfile | None = None, *, job_facts: JobFacts | None = None) -> FactReport:
+    """Compare job and profile facts and return the existing score adjustment.
+
+    Callers scoring the same job can pass its already extracted facts to avoid
+    repeating skill and experience scans.
+    """
+    if job_facts is None:
+        job_facts = extract_job_facts(job)
     profile_facts = extract_profile_facts(profile)
     if profile_facts is None:
         return FactReport(job=job_facts)
@@ -651,5 +656,6 @@ def _has_programming_signals(text: str) -> bool:
 
 
 def _has_phrase(text: str, phrase: str) -> bool:
-    pattern = r"\b" + re.escape(phrase.lower()) + r"\b"
-    return re.search(pattern, text) is not None
+    """Check literal presence before the more expensive boundary match."""
+    phrase = phrase.lower()
+    return phrase in text and re.search(r"\b" + re.escape(phrase) + r"\b", text) is not None

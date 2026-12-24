@@ -564,6 +564,7 @@ def add_url(url: str) -> None:
 
 @app.command("ingest")
 def ingest(diagnostics: bool = typer.Option(False, "--diagnostics", help="Print deterministic source and filter diagnostics."), false_negative_audit: bool = typer.Option(False, "--false-negative-audit", help="Sample rejected jobs for deterministic false-negative review.")) -> None:
+    """Refresh configured ATS boards and report canonical and discovery outcomes."""
     _ensure_workspace()
     active_profile = _load_active_profile()
     source_config = resolve_job_sources(data_dir() / "job_sources.yaml")
@@ -588,6 +589,11 @@ def ingest(diagnostics: bool = typer.Option(False, "--diagnostics", help="Print 
     console.print(f"Fetched {report.fetched_count} job(s). Filtered out {report.rejected_count} job(s). Inserted {inserted} new job(s). Updated {updated} existing job(s). Indexed {indexed} observation(s).")
     if diagnostics or false_negative_audit:
         _print_discovery_diagnostics(report, active_counts=_active_source_counts())
+        measured = services.get_discovery_status(run_id, include_eligibility=True)["index_run"]
+        if measured:
+            console.print(f"Index run {run_id}: {measured['normalized']} normalized, {measured['malformed']} malformed, "
+                          f"{measured['unique_opportunities']} unique, {measured['duplicate_postings']} duplicates, "
+                          f"{measured['new_opportunities']} newly indexed.")
     if false_negative_audit:
         records = sample_rejected_jobs(report, active_goal=active_profile.active_goal)
         summary = summarize_audit(records)

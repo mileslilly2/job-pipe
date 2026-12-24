@@ -6,6 +6,7 @@ import re
 
 from jobpipe.core.models import ParsedJob
 from jobpipe.core.utils import normalize_text
+from jobpipe.discovery.providers.normalization import utc_date
 
 
 REMOTE_PATTERNS = {
@@ -35,15 +36,14 @@ def parse_job_text(raw_text: str, source_url: str | None = None) -> ParsedJob:
     salary = _extract_salary(text)
     remote_type = _extract_tag(text, REMOTE_PATTERNS)
     employment_type = _extract_tag(text, EMPLOYMENT_PATTERNS)
-
+    headers = {}
     for line in lines[:8]:
-        lower = line.lower()
-        if line.lower().startswith("title:"):
-            title = line.split(":", 1)[1].strip()
-        elif line.lower().startswith("company:"):
-            company = line.split(":", 1)[1].strip()
-        elif line.lower().startswith("location:"):
-            location = line.split(":", 1)[1].strip()
+        key, separator, value = line.partition(":")
+        if separator and value.strip():
+            headers[key.strip().lower()] = value.strip()
+    title = headers.get("title", "")
+    company = headers.get("company", "")
+    location = headers.get("location", "")
 
     if not title and lines:
         title = lines[0][:120]
@@ -54,7 +54,10 @@ def parse_job_text(raw_text: str, source_url: str | None = None) -> ParsedJob:
 
     description = normalize_text(text)
     return ParsedJob(
-        source_url=source_url,
+        source_url=source_url or headers.get("posting url"),
+        apply_url=headers.get("application url"),
+        posted_at=utc_date(headers.get("posted")),
+        expires_at=utc_date(headers.get("expires")),
         title=title,
         company=company,
         location=location,

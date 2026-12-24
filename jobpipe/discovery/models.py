@@ -33,7 +33,7 @@ class DiscoverySearch(Pagination):
     and ``date_from <= date_to`` are not validated.
 
     Attributes:
-        offset: Zero-based result offset, from 0 through 10000; defaults to 0.
+        offset: Zero-based result offset; defaults to 0.
         query: Nullable search text, at most 1000 characters; defaults to None.
         company: Nullable company filter, at most 500 characters; defaults to None.
         role_family: Nullable canonical role-family literal; defaults to None.
@@ -48,11 +48,18 @@ class DiscoverySearch(Pagination):
         date_from: Nullable start-date filter in ``YYYY-MM-DD`` form.
         date_to: Nullable end-date filter in ``YYYY-MM-DD`` form.
         sort_by: ``relevance`` (the default), ``recent``, or ``fit``.
-        include_eligibility: Whether eligibility details are requested;
-            defaults to False. The model itself does not retrieve them.
+        include_eligibility: Whether to assess the authorized result page.
+        title: Case-insensitive substring of the normalized posting title.
+        skill: Literal FTS phrase over titles and descriptions.
+        posted_since: Inclusive UTC publication date; unknown dates fail it.
+        application_status: Tracker status or ``untracked``.
+        min_fit: Inclusive threshold on the current canonical 0–100 fit score.
+        shortlist: Rank open or reviewable opportunities with application URLs,
+            excluding already actioned jobs.
+        remote_country: Two-letter code explicitly supported by remote location metadata.
     """
 
-    offset: int = Field(default=0, ge=0, le=10000)
+    offset: int = Field(default=0, ge=0)
     query: str | None = Field(default=None, max_length=1000)
     company: str | None = Field(default=None, max_length=500)
     role_family: Literal[*CANONICAL_ROLE_FAMILIES] | None = None
@@ -60,12 +67,19 @@ class DiscoverySearch(Pagination):
     remote: bool | None = None
     location: str | None = Field(default=None, max_length=500)
     employment_type: str | None = Field(default=None, max_length=200)
-    discovery_status: Literal["discovered", "unverified", "open", "closed", "stale", "unavailable"] | None = None
+    discovery_status: Literal["discovered", "unverified", "open", "closed", "stale", "unavailable", "expired"] | None = None
     filter_outcome: Literal["accepted", "rejected"] | None = None
     date_from: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
     date_to: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
     sort_by: Literal["relevance", "recent", "fit"] = "relevance"
     include_eligibility: bool = False
+    title: str | None = Field(default=None, max_length=500)
+    skill: str | None = Field(default=None, max_length=500)
+    posted_since: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    application_status: str | None = Field(default=None, max_length=100)
+    min_fit: int | None = Field(default=None, ge=0, le=100)
+    shortlist: bool = False
+    remote_country: str | None = Field(default=None, pattern=r"^[a-zA-Z]{2}$")
 
 
 class DiscoveryInput(Input):
@@ -288,6 +302,11 @@ class DiscoveryJob(BaseModel):
             defaults to None.
         fit_score: Nullable integer fit score with no defined range or units;
             defaults to None.
+        application_status: Current tracker status, or None for an untracked discovery.
+        application_url: Usable posting or application URL, when available.
+        application_method: Manual, potential supervised Greenhouse, or unknown.
+        job_id: Primary canonical job ID, if linked.
+        requires_availability_check: Whether current evidence falls short of observed open.
         eligibility: Nullable mapping of arbitrary eligibility details;
             defaults to None.
         sources: Required list of source strings; it may be empty.
@@ -328,6 +347,11 @@ class DiscoveryJob(BaseModel):
     message_classification: str | None = None
     message_received_at: str | None = None
     fit_score: int | None = None
+    application_status: str | None = None
+    application_url: str | None = None
+    application_method: Literal["manual", "supervised_greenhouse", "unknown"] = "unknown"
+    job_id: int | None = None
+    requires_availability_check: bool = True
     eligibility: dict[str, Any] | None = None
     sources: list[str]
     field_provenance: dict[str, str]

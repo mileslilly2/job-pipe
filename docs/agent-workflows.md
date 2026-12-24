@@ -16,6 +16,14 @@ Search writes require local-write, applicant-read and verification permissions; 
 
 Workflow snapshots use public discovery evidence. They do not return retained Gmail message bodies. Set `include_inbox: true` on `search_opportunities` to consider existing Gmail-derived leads; this requires a configured inbox and `--enable-inbox-read`. Reading or resuming that run also requires inbox-read permission. Unresolved private leads appear only in aggregate diagnostics; private text, tracking links and sender details are not copied into workflow results. A verified posting is exposed from its independent public ATS evidence. Gmail synchronization remains separately authorized.
 
+## Read-only opportunity retrieval
+
+`search_discovery_index` with `shortlist: true` reads the retained corpus
+without starting a workflow run. Use the discovery ID to inspect source
+evidence and the canonical job ID, when present, to read tracker state.
+Manual links belong in human review. Automated preparation and supervised
+execution use the workflow capabilities and approval steps below.
+
 ## High-level MCP operations
 
 All operations use the existing `{schema_version, ok, data, error}` result envelope. Discover the current schemas with MCP `tools/list`.

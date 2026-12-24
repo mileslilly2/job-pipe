@@ -17,6 +17,12 @@ The adapter maps a small set of exact standard labels (name, email, phone, locat
 
 Application package outputs currently include Markdown. Uploads accept only application-associated `resume.pdf`, `resume.doc`, `resume.docx`, `cover-letter.pdf`, `cover-letter.doc`, or `cover-letter.docx` files placed in that job's package directory. Each file is checked for a supported extension, document signature, symlink/path safety, and SHA-256 fingerprint. For the observed Greenhouse upload variant, one matching signed multipart request to Greenhouse's specific S3 endpoint is permitted only during attachment; a successful response and visible filename are required before review. Chromium may omit file bytes from intercepted multipart metadata, so that metadata is not an independent byte-hash check. The executor does not convert documents or create new applicant claims. If a required upload is unavailable or unconfirmed, execution pauses for intervention.
 
+The discovery shortlist exposes `application_method` independently of fit,
+eligibility and availability. A `manual` result can be suitable for human
+application. `supervised_greenhouse` is a potential adapter route whose
+verification, canonical promotion, readiness and local approval are checked
+by the execution workflow.
+
 ## CLI workflow
 
 ```fish

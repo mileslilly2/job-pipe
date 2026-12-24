@@ -217,7 +217,63 @@ class CurrentOperation(BaseModel):
     started_at: str
 
 
+class DiscoveryIndexMeasurement(BaseModel):
+    """Committed opportunity measurements for a source or selected run.
+
+    Counts refer to normalized fetched observations except unique and new,
+    which refer to discovery IDs. Eligibility is null when unavailable or
+    hidden by startup policy.
+    """
+
+    measured_at: str
+    normalized: int
+    malformed: int
+    preference_rejected: int
+    unique_opportunities: int
+    duplicate_postings: int
+    new_opportunities: int
+    eligible_postings: int | None
+
+
+class DiscoveryIndexRun(DiscoveryIndexMeasurement):
+    """Aggregate of committed source measurements for one run."""
+
+    measured_sources: int
+
+
+class DiscoverySourceFreshness(BaseModel):
+    """Last successful completed measurement for one configured source."""
+
+    last_successful_measurement: str | None
+    state: Literal["unmeasured", "stale", "current"]
+
+
+class IndexEmployerShare(BaseModel):
+    """Employer share of all visible indexed opportunities."""
+
+    company: str
+    opportunities: int
+    share: float | None
+
+
+class DiscoveryIndexCorpus(BaseModel):
+    """Current index statistics computed within one visibility scope."""
+
+    scope: Literal["public", "inbox_inclusive"]
+    measured_at: str
+    unique_opportunities: int
+    availability: dict[str, int]
+    expired_opportunities: int
+    employers: int
+    sources: int
+    opportunities_by_source: dict[str, int]
+    largest_employer_share: float | None
+    top_employers: list[IndexEmployerShare]
+
+
 class DiscoverySourceResult(BaseModel):
+    """Fetch outcome and optional committed index measurement for one source."""
+
     source_id: str
     fetch_status: str
     indexed: int | None = None
@@ -227,6 +283,7 @@ class DiscoverySourceResult(BaseModel):
     rejected: int | None
     inserted: int
     updated: int
+    index_measurement: DiscoveryIndexMeasurement | None = None
 
 
 class EmployerShare(BaseModel):
@@ -245,6 +302,8 @@ class Concentration(BaseModel):
 
 
 class DiscoveryStatus(BaseModel):
+    """Report separate selected-run, canonical, and current index populations."""
+
     latest_ingest_timestamp: str | None
     enabled_sources: list[str]
     current_operations: list[CurrentOperation]
@@ -262,6 +321,9 @@ class DiscoveryStatus(BaseModel):
     source_results: list[DiscoverySourceResult]
     current_corpus: Concentration
     stale_source_warnings: list[str]
+    source_freshness: dict[str, DiscoverySourceFreshness] = Field(default_factory=dict)
+    index_run: DiscoveryIndexRun | None = None
+    index_corpus: DiscoveryIndexCorpus
 
 
 class Classification(BaseModel):

@@ -328,9 +328,12 @@ def score_job_fit_v1(job: Any, learned_weights: dict[str, Any] | None = None, pr
     score = 10
     notes: list[str] = ["base score: 10"]
 
-    family, family_matches, family_reason = _classify_role_family(job)
     if isinstance(job, dict) and job.get("primary_role_family"):
-        family = str(job["primary_role_family"]); family_matches = ["persisted classification"]; family_reason = "persisted primary role family"
+        family = str(job["primary_role_family"])
+        family_matches = ["persisted classification"]
+        family_reason = "persisted primary role family"
+    else:
+        family, family_matches, family_reason = _classify_role_family(job)
     notes.append(f"role family: {family}")
     if family_matches:
         notes.append("matched role signals: " + ", ".join(family_matches))
@@ -402,7 +405,7 @@ def score_job_fit_v1(job: Any, learned_weights: dict[str, Any] | None = None, pr
 
     # 7. With a profile, add practical-fit facts plus remote-work-style and
     #    preferred/excluded role-level preferences.
-    fact_report = build_fact_report(job, profile) if profile is not None else None
+    fact_report = build_fact_report(job, profile, job_facts=job_facts) if profile is not None else None
     if fact_report is not None:
         score += fact_report.score_adjustment
         if fact_report.notes:
@@ -474,8 +477,8 @@ def _has_programming_signals(text: str) -> bool:
 
 def _has_phrase(text: str, phrase: str) -> bool:
     """Case-insensitive whole-word match using an escaped phrase regex."""
-    pattern = r"\b" + re.escape(phrase.lower()) + r"\b"
-    return re.search(pattern, text) is not None
+    phrase = phrase.lower()
+    return phrase in text and re.search(r"\b" + re.escape(phrase) + r"\b", text) is not None
 
 
 def _location_score_cap(location: str, profile: SearchProfile | None) -> tuple[int, str | None]:

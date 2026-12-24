@@ -68,4 +68,5 @@ def _text(job: Any, name: str) -> str:
 def _normal(value: str) -> str:
     return " ".join(re.sub(r"[^a-z0-9]+", " ", value.lower()).split())
 def _has(text: str, phrase: str) -> bool:
-    return bool(re.search(r"(?<!\w)" + re.escape(phrase) + r"(?!\w)", text))
+    """Check normalized word boundaries only when the literal phrase occurs."""
+    return phrase in text and bool(re.search(r"(?<!\w)" + re.escape(phrase) + r"(?!\w)", text))

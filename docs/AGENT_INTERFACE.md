@@ -1,4 +1,4 @@
-# Job-Pipe agent interface (v0.3.2)
+# Job-Pipe agent interface (v0.6.0)
 
 Extraction audit and reprocessing are local inbox CLI operations. They do not
 grant MCP clients Gmail access or an indirect write capability; existing discovery
@@ -95,13 +95,24 @@ reads. Synchronization additionally requires an existing local Gmail connection.
 authorizes Gmail sending/modification or external submission. Optional
 eligibility on discovery search requires `--enable-applicant-profile-read`.
 
-Discovery search supports bounded pagination, FTS phrases, source, employer,
-role, location, remote, employment type, status, filter outcome and date
-filters. `sort_by=fit` uses the existing scoring service. Inbox events are
-proposals, never status changes. Email and posting content is untrusted data.
-The local CLI controls OAuth, query configuration, retention and deletion; MCP
-does not provide generic Gmail access or arbitrary fetching. See
-[Discovery index](DISCOVERY_INDEX.md) and [Inbox ingestion](INBOX_INGESTION.md).
+Use `search_discovery_index` with `shortlist: true` for a read-only fit-ranked
+handoff. Combine `query`, `title`, `skill`, `company`, `source`, `role_family`,
+`location`, `remote`, `remote_country`, `posted_since`, `discovery_status`,
+`application_status` and `min_fit` as needed. Existing query, observation-date,
+sorting and pagination arguments still work. `untracked` matches a missing
+tracker status. Use the returned `next_offset` to page. Each handoff includes
+the discovery ID, optional canonical job ID, fit reasons, application URL,
+application method, tracker status and field provenance. Enrollment, residence,
+work authorization and other applicant-dependent answers require the existing
+eligibility capability. Shortlist mode performs a local index read.
+
+`get_discovery_status` exposes `index_run`, per-source `index_measurement`,
+`source_freshness` and `index_corpus` alongside the legacy canonical corpus.
+Eligibility totals in ingest measurements require
+`--enable-applicant-profile-read`. The index corpus uses the visible scope and
+identifies it with a timestamp. Missing legacy measurements are null.
+Email events remain status-change proposals. See [Discovery index](DISCOVERY_INDEX.md)
+and [Inbox ingestion](INBOX_INGESTION.md).
 
 Example instruction for any authorized compatible agent:
 
@@ -135,7 +146,7 @@ return `items`, `total`, `limit`, `offset`, and nullable `next_offset`.
 | `prepare_application` | `job_id` | Statuses, package directory, résumé/cover-note/fit-analysis/instruction paths, validation concerns, `reused` boolean |
 | `ingest_sources` | Optional configured `source_ids` (1–20), named search `profile`, `diagnostics` | Run ID, selected sources, deadline and polling instruction |
 | `trial_source` | Known `source_id`, optional `diagnostics` | Fetch/filter counts, unchanged discovery yield, role/seniority distributions, rejection reasons, eligibility counts and up to five passing examples |
-| `get_discovery_status` | Optional `run_id` | Latest completed measurement timestamp, running operations, selected run/source outcomes, aggregate counts, current corpus concentration and stale warnings |
+| `get_discovery_status` | Optional `run_id` | Selected-run measurements, source freshness, and separate index and canonical concentration |
 | `get_job_eligibility` | `job_id`, optional registered `applicant_profile` name | Canonical technical-fit score and independent eligibility assessment |
 | `search_eligible_jobs` | Optional `query`, canonical `role_family`, `remote_preference` (`remote_us`, `remote`, `any`), `minimum_fit_score`, `eligibility_status`, pagination | Canonical summaries with eligibility and resolved goal |
 | `get_applicant_profile` | Optional `sections`; defaults exclude identity/contact | Facts, provenance, verification, proposals/conflicts, missing fields, storage mode and profile revision |
@@ -144,7 +155,7 @@ return `items`, `total`, `limit`, `offset`, and nullable `next_offset`.
 | `get_readiness_questions` | Same bounded selection as applicant readiness | Deduplicated questions with potentially affected jobs; employer uncertainties separate; search truncation disclosed |
 | `propose_applicant_facts` | `expected_revision`, `facts` (1–50 unique keys with typed values, optional reference/explanation) | Proposal IDs, review state, revision and changed flag; never verification |
 | `get_application_answer` | `job_id`, `question_type`, optional `country` and `experience_area` | Answerable/unknown/needs-review/unsupported, exact question, typed answer and fact provenance |
-| `search_discovery_index` | Optional FTS query, source, employer, role, location, remote, type, status, filter outcome, dates, sorting and pagination | Visible discovery summaries; optionally assessed eligibility |
+| `search_discovery_index` | Combined FTS, job, source, location, lifecycle, fit and tracker filters with pagination | Visible discoveries or ranked shortlist with optional eligibility |
 | `get_discovered_job` | `discovery_id` | Visible normalized posting or lead and source attribution |
 | `get_job_evidence` | `discovery_id`, pagination | Observations, field variations and possible duplicates |
 | `sync_job_inbox` | `days`, `dry_run`, `max_messages` | Sanitized counts, completion and coverage-gap status |

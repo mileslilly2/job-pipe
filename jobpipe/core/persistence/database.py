@@ -30,10 +30,8 @@ def connect(path: Path | None = None, *, mode: str = "rwc") -> sqlite3.Connectio
     conn.row_factory = sqlite3.Row
     return conn
 def initialize_schema(conn: sqlite3.Connection) -> None:
-    """Install the existing additive schema and migrations on ``conn``."""
-    conn.executescript("BEGIN IMMEDIATE;\n" + SCHEMA)
-    conn.executescript(APPLICATION_EXECUTION_SCHEMA)
-    conn.executescript(WORKFLOW_SCHEMA)
+    """Install schema and migrations in the caller's transaction with backfill."""
+    conn.executescript("BEGIN IMMEDIATE;\n" + SCHEMA + APPLICATION_EXECUTION_SCHEMA + WORKFLOW_SCHEMA)
     _migrate_jobs(conn)
     _migrate_job_analysis(conn)
     _migrate_source_run_stats(conn)

@@ -15,3 +15,62 @@ APPLICATION_EXECUTION_SCHEMA = "\nCREATE TABLE IF NOT EXISTS application_executi
 WORKFLOW_SCHEMA = "\nCREATE TABLE IF NOT EXISTS workflow_runs (\n id TEXT PRIMARY KEY, request_id TEXT NOT NULL UNIQUE, request_json TEXT NOT NULL,\n progress_json TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL\n);\nCREATE TABLE IF NOT EXISTS workflow_opportunities (\n run_id TEXT NOT NULL REFERENCES workflow_runs(id), discovery_id INTEGER NOT NULL,\n evaluation_json TEXT, preparation_evaluation_json TEXT, selection TEXT, selected_at TEXT, selection_source TEXT,\n preparation_scope TEXT, job_id INTEGER, package_directory TEXT, session_id TEXT,\n preparation_state TEXT NOT NULL DEFAULT 'pending', error_json TEXT,\n PRIMARY KEY(run_id,discovery_id)\n);\nCREATE TABLE IF NOT EXISTS workflow_events (\n id INTEGER PRIMARY KEY, run_id TEXT NOT NULL REFERENCES workflow_runs(id),\n event_type TEXT NOT NULL, detail_json TEXT NOT NULL, created_at TEXT NOT NULL\n);\nCREATE TABLE IF NOT EXISTS workflow_source_candidates (\n run_id TEXT NOT NULL REFERENCES workflow_runs(id), candidate_key TEXT NOT NULL,\n source_ids_json TEXT NOT NULL, payload_json TEXT NOT NULL, preflight_json TEXT NOT NULL,\n discovery_id INTEGER, PRIMARY KEY(run_id,candidate_key)\n);\nCREATE INDEX IF NOT EXISTS idx_workflow_source_candidates_run ON workflow_source_candidates(run_id,discovery_id);\n"
 
 SCHEMA = SCHEMA + APPLICANT_SCHEMA + DISCOVERY_SCHEMA
+
+# Run measurements are additive. Absence of a row denotes a legacy or unfinished
+# measurement, so older fetched/passed counters never masquerade as new metrics.
+OPPORTUNITY_SCHEMA = """
+CREATE TABLE IF NOT EXISTS discovery_id_sequence (
+    singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+    last_id INTEGER NOT NULL
+);
+INSERT INTO discovery_id_sequence(singleton,last_id)
+    SELECT 1, max(value) FROM (
+        SELECT coalesce(max(id),0) AS value FROM discovered_jobs
+        UNION ALL SELECT coalesce(max(old_id),0) FROM discovery_redirects
+    ) WHERE true
+    ON CONFLICT(singleton) DO UPDATE SET last_id=max(last_id, excluded.last_id);
+CREATE TRIGGER IF NOT EXISTS discovery_id_high_water AFTER INSERT ON discovered_jobs
+BEGIN
+    UPDATE discovery_id_sequence SET last_id=max(last_id, new.id) WHERE singleton=1;
+END;
+CREATE TABLE IF NOT EXISTS discovery_run_index_stats (
+    run_id INTEGER NOT NULL,
+    source_id TEXT NOT NULL,
+    measured_at TEXT NOT NULL,
+    normalized INTEGER NOT NULL,
+    malformed INTEGER NOT NULL,
+    eligible INTEGER,
+    discoveries_json TEXT NOT NULL,
+    new_discoveries_json TEXT NOT NULL,
+    PRIMARY KEY(run_id, source_id),
+    FOREIGN KEY(run_id, source_id) REFERENCES source_run_stats(run_id, source_id)
+);
+CREATE INDEX IF NOT EXISTS idx_observations_source_discovery
+    ON job_observations(source_id, discovery_id, private);
+CREATE INDEX IF NOT EXISTS idx_observations_posting_url
+    ON job_observations(source_url, discovery_id) WHERE source_url IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_discovery_identity_owner
+    ON discovery_identities(discovery_id, kind, value);
+CREATE INDEX IF NOT EXISTS idx_discovery_link_report_lookup
+    ON discovery_link_reports(discovery_id, url, id DESC);
+CREATE INDEX IF NOT EXISTS idx_discovery_public_recent
+    ON discovery_public(json_extract(payload,'$.last_observed') DESC, discovery_id);
+CREATE INDEX IF NOT EXISTS idx_discovery_private_recent
+    ON discovery_private(json_extract(payload,'$.last_observed') DESC, discovery_id);
+"""
+# Replace the legacy update triggers atomically. Reobserving an unchanged
+# posting often touches only its JSON timestamps. FTS segments need no rewrite.
+for _projection in ("discovery_public", "discovery_private"):
+    OPPORTUNITY_SCHEMA += f"""
+DROP TRIGGER IF EXISTS {_projection}_au;
+CREATE TRIGGER {_projection}_au AFTER UPDATE ON {_projection}
+WHEN old.title IS NOT new.title OR old.company IS NOT new.company
+    OR old.description IS NOT new.description OR old.metadata IS NOT new.metadata
+BEGIN
+    INSERT INTO {_projection}_fts({_projection}_fts,rowid,title,company,description,metadata)
+        VALUES('delete',old.discovery_id,old.title,old.company,old.description,old.metadata);
+    INSERT INTO {_projection}_fts(rowid,title,company,description,metadata)
+        VALUES(new.discovery_id,new.title,new.company,new.description,new.metadata);
+END;
+"""
+SCHEMA += OPPORTUNITY_SCHEMA

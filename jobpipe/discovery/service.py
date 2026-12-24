@@ -111,53 +111,95 @@ def acquire_ingest_lock() -> int:
 
 
 def execute_ingest(sources: list[JobSource], profile: SearchProfile, run_id: int) -> DiscoveryDiagnostics:
-    """Canonical ingestion body shared by the CLI and the MCP worker."""
-    from jobpipe.assessment.score import score_job_fit_v1
+    """Persist normalized ATS evidence and source metrics in per-source transactions.
+
+    Source filters govern canonical admission. Every valid posting, including
+    rejected and explicitly closed ones, enters the discovery corpus. Fit
+    snapshots describe the ingest configuration and are never used as live
+    scores. Applicant configuration errors leave eligibility unmeasured.
+    """
+    from dataclasses import asdict
+    from yaml import YAMLError
+    from jobpipe.assessment.classification import classify_job
+    from jobpipe.assessment.knowledge import load_knowledge
     from jobpipe.assessment.learning import load_learned_weights
-    from jobpipe.core.utils import load_json
+    from jobpipe.assessment.score import score_job_fit_v1
+    from jobpipe.core.utils import now_iso
+    from jobpipe.discovery.index import add_observation, canonical_facts, existing_job_for_import
+
     reports: list[SourceDiscoveryReport] = []
     try:
+        # 1. Snapshot assessment configuration once per ingest.
+        catalog, weights = load_knowledge(), load_learned_weights()
+        profile_payload = profile.model_dump(mode="json")
+        profile_digest = hashlib.sha256(json.dumps(profile_payload, sort_keys=True).encode()).hexdigest()
+        score_digest = hashlib.sha256(json.dumps([profile_payload, asdict(catalog), weights], sort_keys=True).encode()).hexdigest()
+        try:
+            applicant_context = load_applicant()
+        except (ValueError, OSError, YAMLError):
+            applicant_context = None
         for source in sources:
             record_source_run(run_id, SourceDiscoveryReport(source=source, status="running"))
             report = collect_discovery_diagnostics([source], profile).source_reports[0]
             reports.append(report)
             inserted = updated = 0
-            # No network while holding SQLite's writer transaction. A hard-killed
-            # worker rolls back this whole source, including its measured counts.
+            seen: set[int] = set()
+            new: set[int] = set()
+            eligible = 0 if applicant_context is not None else None
+            # 2. Network retrieval finishes before the transaction. A hard-killed
+            # worker rolls back the source's records and measurements together.
             with closing(db.connect(mode="rw")) as conn, conn:
                 conn.execute("BEGIN IMMEDIATE")
                 if report.status == "success":
-                    from jobpipe.discovery.index import add_observation, canonical_facts, existing_job_for_import
-                    profile_digest = hashlib.sha256(json.dumps(profile.model_dump(mode="json"), sort_keys=True).encode()).hexdigest()
-                    filter_context = {"filter_profile": profile.name, "filter_profile_digest": profile_digest}
-                    for job in report.accepted_jobs:
+                    previous_public = conn.execute("SELECT coalesce(max(discovery_id),0) FROM discovery_public").fetchone()[0]
+                    feed = [(job, None) for job in report.accepted_jobs] + report.rejected_jobs
+                    for job, decision in feed:
                         payload = job.model_dump() | {"source_id": report.label}
-                        existing = conn.execute("SELECT id FROM jobs WHERE provider=? AND external_id=?",
-                                                (job.provider, job.external_id)).fetchone()
-                        if existing is None:
-                            existing = existing_job_for_import(conn, payload)
-                        job_id = insert_job(payload, review_status="new", connection=conn)
-                        canonical = dict(conn.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone())
-                        classification = conn.execute("SELECT * FROM job_classifications WHERE job_id=?", (job_id,)).fetchone()
-                        if classification:
-                            canonical.update(primary_role_family=classification["primary_role_family"],
-                                             secondary_role_families=load_json(classification["secondary_role_families_json"]),
-                                             canonical_seniority=classification["seniority"])
-                        score, _ = score_job_fit_v1(canonical, profile=profile, learned_weights=load_learned_weights())
-                        conn.execute("UPDATE jobs SET fit_score=? WHERE id=?", (score, job_id))
-                        index_payload = canonical_facts(payload) | {"source_id": report.label} | filter_context
-                        add_observation(conn, index_payload, source_type=job.provider, source_id=report.label,
-                                        document_id=job.external_id, authoritative=True, outcome="accepted",
-                                        canonical_job_id=job_id)
-                        inserted += int(existing is None)
-                        updated += int(existing is not None)
-                    for job, decision in report.rejected_jobs:
-                        index_payload = canonical_facts(job.model_dump()) | {"source_id": report.label} | filter_context
-                        add_observation(conn, index_payload, source_type=job.provider,
-                                        source_id=report.label, document_id=job.external_id, authoritative=True,
-                                        outcome="rejected", reasons=list(decision.reason_codes))
+                        index_payload = canonical_facts(payload) | {
+                            "source_id": report.label, "filter_profile": profile.name, "filter_profile_digest": profile_digest,
+                        }
+                        job_id = None
+                        if decision is None:
+                            existing = conn.execute("SELECT id FROM jobs WHERE provider=? AND external_id=?",
+                                                    (job.provider, job.external_id)).fetchone()
+                            reused = existing[0] if existing else existing_job_for_import(conn, payload)
+                            job_id = insert_job(payload, review_status="new", connection=conn)
+                            inserted += int(reused is None)
+                            updated += int(reused is not None)
+                        classification = classify_job(index_payload)
+                        if job_id is not None:
+                            override = conn.execute("""SELECT * FROM job_classifications
+                                WHERE job_id=? AND provenance='manual'""", (job_id,)).fetchone()
+                        else:
+                            override = None
+                        scoring_facts = index_payload | {
+                            "primary_role_family": override["primary_role_family"] if override else classification.primary_role_family,
+                            "secondary_role_families": json.loads(override["secondary_role_families_json"]) if override else classification.secondary_role_families,
+                            "canonical_seniority": override["seniority"] if override else classification.seniority,
+                        }
+                        score, _ = score_job_fit_v1(scoring_facts, profile=profile, learned_weights=weights, catalog=catalog)
+                        index_payload["fit_at_ingest"] = {"score": score, "configuration_digest": score_digest}
+                        discovery_id, _ = add_observation(conn, index_payload, source_type=job.provider,
+                            source_id=report.label, document_id=job.external_id, authoritative=True,
+                            outcome="accepted" if decision is None else "rejected",
+                            reasons=list(decision.reason_codes) if decision else None, canonical_job_id=job_id)
+                        if job_id is not None:
+                            conn.execute("UPDATE jobs SET fit_score=? WHERE id=?", (score, job_id))
+                        seen.add(discovery_id)
+                        if discovery_id > previous_public:
+                            new.add(discovery_id)
+                        if applicant_context is not None:
+                            applicant, raw = applicant_context
+                            eligible += int(assess_eligibility(index_payload, applicant, profile, raw).status == "eligible")
+                # 3. Commit scoped measurements with their indexed observations.
+                normalized = report.passed_count + report.rejected_count
                 record_source_run(run_id, report, inserted=inserted, updated=updated,
-                                  indexed=report.fetched_count if report.status == "success" else None, connection=conn)
+                                  indexed=normalized if report.status == "success" else None, connection=conn)
+                if report.status == "success":
+                    conn.execute("""INSERT INTO discovery_run_index_stats
+                        (run_id, source_id, measured_at, normalized, malformed, eligible, discoveries_json, new_discoveries_json)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?)""", (run_id, report.label, now_iso(), normalized,
+                        report.malformed_count, eligible, json.dumps(sorted(seen)), json.dumps(sorted(new))))
     except BaseException as exc:
         _abort(run_id, f"{type(exc).__name__}: {exc}; unfinished source rolled back")
         raise
@@ -311,8 +353,68 @@ def trial_source(source_id: str, diagnostics: bool = False) -> dict[str, Any]:
         _trial_mutex.release()
 
 
-def get_discovery_status(run_id: int | None = None) -> dict[str, Any]:
-    """Read current or selected ingest-run state without starting a worker."""
+def _index_corpus(*, include_private: bool) -> dict[str, Any]:
+    """Count visible opportunities once per discovery, regardless of source count."""
+    from collections import Counter
+    from jobpipe.core.utils import now_iso
+    from jobpipe.discovery.availability import STATUS_SQL
+
+    table = "discovery_private" if include_private else "discovery_public"
+    with closing(db.connect(mode="ro")) as conn:
+        conn.execute("BEGIN")
+        availability = dict(conn.execute(f"""SELECT status, count(*) FROM (
+            SELECT ({STATUS_SQL}) AS status FROM {table} p) GROUP BY status"""))
+        employers = conn.execute(f"""SELECT min(trim(company)) AS name, count(*) AS n FROM {table}
+            WHERE trim(coalesce(company,'')) != '' GROUP BY lower(trim(company)) ORDER BY n DESC,name""").fetchall()
+        sources = Counter(dict(conn.execute("""SELECT source_id,count(DISTINCT discovery_id) FROM job_observations
+            WHERE (private=0 OR ?=1) AND source_id!='canonical:unattributed' GROUP BY source_id""", (int(include_private),))))
+    total = sum(availability.values())
+    return {"scope": "inbox_inclusive" if include_private else "public", "measured_at": now_iso(),
+            "unique_opportunities": total, "availability": availability, "expired_opportunities": availability.get("expired", 0),
+            "employers": len(employers), "sources": len(sources), "opportunities_by_source": dict(sorted(sources.items())),
+            "largest_employer_share": rate(employers[0]["n"], total) if employers else None,
+            "top_employers": [{"company": row["name"], "opportunities": row["n"], "share": rate(row["n"], total)}
+                              for row in employers[:5]]}
+
+
+def _index_measurements(run_id: int | None, *, include_eligibility: bool) -> tuple[dict[str, Any] | None, dict[str, Any]]:
+    """Read source commit measurements; legacy and unmeasured counts remain absent."""
+    if run_id is None:
+        return None, {}
+    with closing(db.connect(mode="ro")) as conn:
+        rows = conn.execute("""SELECT i.*, s.passed FROM discovery_run_index_stats i
+            JOIN source_run_stats s USING(run_id,source_id) WHERE i.run_id=? ORDER BY i.source_id""", (run_id,)).fetchall()
+    per_source = {}
+    seen, new = set(), set()
+    normalized = malformed = preference_rejected = eligible = 0
+    for row in rows:
+        ids = set(json.loads(row["discoveries_json"]))
+        fresh = set(json.loads(row["new_discoveries_json"]))
+        seen.update(ids)
+        new.update(fresh)
+        normalized += row["normalized"]
+        malformed += row["malformed"]
+        rejected = row["normalized"] - row["passed"]
+        preference_rejected += rejected
+        eligible += row["eligible"] or 0
+        per_source[row["source_id"]] = {
+            "measured_at": row["measured_at"], "normalized": row["normalized"], "malformed": row["malformed"],
+            "preference_rejected": rejected,
+            "unique_opportunities": len(ids), "duplicate_postings": row["normalized"] - len(ids),
+            "new_opportunities": len(fresh), "eligible_postings": row["eligible"] if include_eligibility else None,
+        }
+    aggregate = {"normalized": normalized, "malformed": malformed, "preference_rejected": preference_rejected,
+                 "unique_opportunities": len(seen),
+                 "duplicate_postings": normalized - len(seen), "new_opportunities": len(new),
+                 "eligible_postings": eligible if include_eligibility and all(r["eligible"] is not None for r in rows) else None,
+                 "measured_sources": len(rows),
+                 "measured_at": max(row["measured_at"] for row in rows)} if rows else None
+    return aggregate, per_source
+
+
+def get_discovery_status(run_id: int | None = None, *, include_private: bool = False,
+                         include_eligibility: bool = False) -> dict[str, Any]:
+    """Read persisted source measurements and scoped current corpus diagnostics."""
     sources, packs = source_catalog()
     metrics = build_source_metrics(sources + [s for members in packs.values() for s in members])
     completed = completed_runs(metrics)
@@ -324,17 +426,26 @@ def get_discovery_status(run_id: int | None = None) -> dict[str, Any]:
     successful = [s for s in stats.values() if s["fetch_status"] == "success"]
     failed = [s for s in stats.values() if s["fetch_status"] == "failed"]
     fetched, passed = sum(s["fetched"] for s in successful), sum(s["passed"] for s in successful)
-    warnings = []
+    warnings, freshness = [], {}
     cutoff = datetime.now(timezone.utc) - timedelta(days=7)
-    for source in sources:
-        if not source.enabled:
-            continue
-        label = source_identity_label(source)
-        measured = next((r for r in completed if (run_stats(metrics, r["id"]).get(label) or {}).get("fetch_status") == "success"), None)
-        if measured is None:
+    enabled = {source_identity_label(source) for source in sources if source.enabled}
+    completed_at = {row["id"]: row["completed_at"] for row in completed}
+    last_success: dict[str, str] = {}
+    for row in metrics.stats:
+        timestamp = completed_at.get(row["run_id"])
+        if timestamp and row["fetch_status"] == "success":
+            label = row["source_id"]
+            last_success[label] = max(last_success.get(label, ""), timestamp)
+    for label in sorted(enabled | set(stats)):
+        timestamp = last_success.get(label)
+        state = "unmeasured" if not timestamp else "stale" if datetime.fromisoformat(timestamp) < cutoff else "current"
+        freshness[label] = {"last_successful_measurement": timestamp, "state": state}
+        if state == "unmeasured" and label in enabled:
             warnings.append(f"{label}: no successful completed measurement")
-        elif datetime.fromisoformat(measured["completed_at"]) < cutoff:
-            warnings.append(f"{label}: last successful measurement older than seven days ({measured['completed_at']})")
+        elif state == "stale" and label in enabled:
+            warnings.append(f"{label}: last successful measurement older than seven days ({timestamp})")
+    indexed_run, indexed_sources = _index_measurements(selected["id"] if selected else None,
+                                                        include_eligibility=include_eligibility)
     return {"latest_ingest_timestamp": latest["completed_at"] if latest else None,
             "enabled_sources": [source_identity_label(s) for s in sources if s.enabled],
             "current_operations": [{"run_id": r["id"], "started_at": r["started_at"]} for r in metrics.runs if r["status"] == "running"],
@@ -348,5 +459,7 @@ def get_discovery_status(run_id: int | None = None) -> dict[str, Any]:
             "yield_rate": rate(passed, fetched) if successful else None,
             "measurement_scope": "Selected run; successful source measurements only. Current corpus is reported separately.",
             "source_results": [{k: s[k] for k in ("source_id", "fetch_status", "error", "inserted", "updated", "indexed")} |
-                               {k: s[k] if s["fetch_status"] == "success" else None for k in ("fetched", "passed", "rejected")} for s in stats.values()],
-            "current_corpus": concentration(metrics), "stale_source_warnings": warnings}
+                               {k: s[k] if s["fetch_status"] == "success" else None for k in ("fetched", "passed", "rejected")} |
+                               {"index_measurement": indexed_sources.get(s["source_id"])} for s in stats.values()],
+            "current_corpus": concentration(metrics), "stale_source_warnings": warnings,
+            "source_freshness": freshness, "index_run": indexed_run, "index_corpus": _index_corpus(include_private=include_private)}

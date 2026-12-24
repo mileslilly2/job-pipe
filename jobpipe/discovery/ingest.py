@@ -106,6 +106,7 @@ class SourceDiscoveryReport:
     source: JobSource
     status: str
     fetched_count: int = 0
+    malformed_count: int = 0
     passed_count: int = 0
     rejected_count: int = 0
     reason_counts: Counter[str] = field(default_factory=Counter)
@@ -258,8 +259,13 @@ def collect_discovery_diagnostics(
         except Exception as exc:  # pragma: no cover - provider/network guard
             reports.append(SourceDiscoveryReport(source=source, status="failed", error=str(exc)))
             continue
-        report = SourceDiscoveryReport(source=source, status="success", fetched_count=len(discovered))
+        fetched = getattr(discovered, "fetched_count", len(discovered))
+        report = SourceDiscoveryReport(source=source, status="success", fetched_count=fetched,
+                                       malformed_count=fetched - len(discovered))
         for job in discovered:
+            if not job.external_id.strip() or not job.title.strip() or not job.company.strip():
+                report.malformed_count += 1
+                continue
             decision = evaluate_discovered_job(job, source, active_profile)
             report.role_family_counts[decision.role_family or "unknown"] += 1
             if decision.accepted:

@@ -15,64 +15,15 @@ from urllib.error import URLError
 from urllib.request import Request, urlopen
 
 from jobpipe.core.models import DiscoveredJob, JobSource
+from jobpipe.discovery.providers.normalization import field_text, normalize_rows, utc_date
 
 
 def fetch_lever_jobs(source: JobSource) -> list[DiscoveredJob]:
-    """Fetch and normalize public postings for a Lever account.
+    """Fetch a Lever board and normalize valid records in response order.
 
-    Source configuration:
-        ``account`` is preferred, with ``company_slug`` as the identifier
-        fallback; at least one must be truthy. ``company`` labels all results
-        and falls back to that identifier. The identifier is interpolated into
-        endpoint URLs without escaping and therefore must be URL-safe.
-
-    Network and pagination:
-        ``_fetch_with_fallback`` tries the v0 and v1 public HTTPS endpoints,
-        first with ``mode=json&include=content`` and then with only
-        ``include=content``. Requests use a ``jobpipe/0.1`` User-Agent and
-        standard ``urllib`` HTTP/TLS behavior. Each attempt has its own
-        15-second ``urlopen`` timeout; there is no global deadline, backoff, or
-        authentication header. No cursor, offset, page parameter, or next-link
-        handling is implemented, so only rows in the first successful response
-        are returned. A successfully decoded empty response ends fallback.
-
-    Returns:
-        A list in provider response order. Rows may be a top-level JSON list or
-        the ``data`` list of a JSON object; other top-level types produce an
-        empty list. Normalization uses these contracts:
-
-        * ``provider`` is ``"lever"``; ``external_id`` is stringified ``id``;
-          ``title`` is ``text``.
-        * ``location`` prefers ``categories.location``, then the first
-          ``categories.allLocations`` value. ``workplaceType`` is retained in
-          ``remote_type`` and ``categories.commitment`` becomes
-          ``employment_type``.
-        * ``remote`` is a case-insensitive substring heuristic over workplace
-          type, location, and description for ``remote``, ``work from home``,
-          or ``anywhere``.
-        * ``apply_url`` prefers top-level ``applyUrl`` over ``urls.apply``.
-          ``source_url`` prefers ``hostedUrl``, then ``urls.show``,
-          ``urls.list``, and finally the same apply-URL fallbacks.
-        * ``description`` combines nested ``content`` (or the posting itself
-          when content is falsy): main description, ordered list sections, and
-          closing/additional text. HTML tags and excess whitespace are removed.
-        * ``posted_at`` converts numeric ``createdAt`` Unix **milliseconds** to
-          a UTC ISO-8601 string with whole-second precision and a ``+00:00``
-          offset. A falsy/missing value becomes an empty string; no other date
-          field is consulted. Identifiers and other fields have no unit
-          conversion beyond stringification.
-
-        Missing or falsy mapped values generally become empty strings. Rows,
-        categories, URLs, and content are expected to have the provider's
-        mapping/list shapes; malformed structures are not repaired.
-
-    Raises:
-        ValueError: If neither account identifier is configured.
-        RuntimeError: If every endpoint variant raises ``URLError``,
-            ``TimeoutError``, or JSON-decoding ``ValueError``. The final error
-            is included and chained. Normalization errors, including invalid
-            nonzero ``createdAt`` values, occur after retrieval and propagate
-            without being converted to this ``RuntimeError``.
+    The first decoded response must provide a list or a data array. Each
+    endpoint attempt uses a 15-second timeout. Malformed rows are counted
+    without aborting normalization of neighboring records.
     """
     # 1. Resolve the account once and let the transport select a working variant.
     account = source.account or source.company_slug
@@ -80,36 +31,40 @@ def fetch_lever_jobs(source: JobSource) -> list[DiscoveredJob]:
         raise ValueError("Lever sources require account or company_slug")
     payload = _fetch_with_fallback(account)
     # 2. Accept either Lever envelope; do not synthesize or follow page state.
-    rows = payload.get("data", []) if isinstance(payload, dict) else payload if isinstance(payload, list) else []
-    company = source.company or account
-    discovered: list[DiscoveredJob] = []
-    # 3. Normalize each row in response order without filtering or deduplication.
-    for item in rows:
-        categories = item.get("categories") or {}
-        urls = item.get("urls") or {}
-        content = item.get("content") or item
-        description = _build_description(content)
-        location = str(categories.get("location") or _first_value(categories.get("allLocations")) or "")
-        workplace_type = str(item.get("workplaceType") or "")
-        remote = _is_remote(workplace_type, location, description)
-        posted_at = _millis_to_iso(item.get("createdAt"))
-        discovered.append(
-            DiscoveredJob(
-                provider="lever",
-                external_id=str(item.get("id") or ""),
-                company=company,
-                title=str(item.get("text") or ""),
-                location=location,
-                remote=remote,
-                apply_url=str(item.get("applyUrl") or urls.get("apply") or ""),
-                description=description,
-                posted_at=posted_at,
-                source_url=str(item.get("hostedUrl") or urls.get("show") or urls.get("list") or item.get("applyUrl") or urls.get("apply") or ""),
-                remote_type=workplace_type,
-                employment_type=str(categories.get("commitment") or ""),
-            )
-        )
-    return discovered
+    rows = payload.get("data") if isinstance(payload, dict) else payload
+    return normalize_rows(rows, lambda row: _normalize_posting(row, source.company or account))
+
+
+def _normalize_posting(item: dict, company: str) -> DiscoveredJob:
+    """Map Lever posting details, converting creation milliseconds into UTC."""
+    categories = item.get("categories") or {}
+    urls = item.get("urls") or {}
+    description = _build_description(item.get("content") or item)
+    location = field_text(categories.get("location")) or _first_value(categories.get("allLocations"))
+    workplace = field_text(item.get("workplaceType"))
+    if workplace.lower() in {"onsite", "on-site", "hybrid"}:
+        remote = False
+    else:
+        remote = True if _is_remote(workplace, location, "") else None
+    salary = field_text(item.get("salaryDescriptionPlain")) or _strip_html(field_text(item.get("salaryDescription")))
+    if not salary and isinstance(item.get("salaryRange"), dict):
+        bounds = item["salaryRange"]
+        salary = " ".join(str(bounds[key]) for key in ("currency", "min", "max", "interval") if bounds.get(key) is not None)
+    apply_url = field_text(item.get("applyUrl") or urls.get("apply"))
+    try:
+        published = _millis_to_iso(item.get("createdAt")) or None
+    except (ValueError, TypeError, OSError, OverflowError):
+        published = None
+    return DiscoveredJob(
+        provider="lever", external_id=str(item.get("id") or ""), company=company,
+        title=field_text(item.get("text")), location=location, remote=remote,
+        apply_url=apply_url, description=description,
+        posted_at=published,
+        source_url=field_text(item.get("hostedUrl") or urls.get("show") or urls.get("list")) or apply_url,
+        remote_type=workplace, employment_type=field_text(categories.get("commitment")),
+        salary_text=salary or None, expires_at=utc_date(item.get("expiresAt")),
+        availability="closed" if str(item.get("state") or "").lower() in {"closed", "archived"} else None,
+    )
 
 
 def _fetch_with_fallback(account: str) -> dict:
