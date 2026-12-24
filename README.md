@@ -1,5 +1,9 @@
 # Job Pipe
 
+Current release: **0.6.1**. This release adds an independent recipient for
+Neon Crawler export-v1 acquisition bundles. See
+[external acquisition staging](docs/EXTERNAL_ACQUISITION.md).
+
 Job Pipe is a local-first CLI and dashboard for repetitive job application prep. It keeps job data, fit scoring, tailored notes, and application status in a local workspace so you can review roles quickly without handing the workflow to a hosted service.
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the authoritative description of implemented architecture, permissions/approval boundaries, recovery, and proposed (not implemented) integration boundaries.
@@ -68,6 +72,15 @@ jobpipe web --no-open
 jobpipe analytics
 jobpipe feedback-report
 jobpipe export
+```
+
+External acquisition bundles can be validated and imported without running
+Neon Crawler:
+
+```fish
+jobpipe external-acquisition validate /path/to/export --json
+jobpipe external-acquisition import /path/to/export --json
+jobpipe external-acquisition stats --json
 ```
 
 ## Main CLI Workflows
@@ -168,11 +181,11 @@ Useful focused checks:
 
 ## Agent interface and MCP
 
-Job-Pipe exposes 49 typed local MCP tools over stdio: 32 core tools for controlled
+Job-Pipe exposes 56 typed local MCP tools over stdio: 32 core tools for controlled
 source refresh, verification and trials, canonical search and scoring,
 evidence-based eligibility, discovery index/inbox, tracking, saving, and package
 preparation; 8 persistent shortlist-first workflow operations; and 9 supervised
-Greenhouse execution operations. Read-only is the default. Tool visibility and
+Greenhouse execution operations and 7 external acquisition operations. Read-only is the default. Tool visibility and
 calls depend on independent startup flags: `--enable-source-trials` for network
 trials, `--enable-ingest` for ingestion, `--enable-local-writes` for saving and
 package preparation, separate inbox/verification/promotion flags, and separate

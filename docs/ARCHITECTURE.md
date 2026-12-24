@@ -141,6 +141,8 @@ suitability; analytics reads discovery run records. These are explicit coupling
 points to watch if those responsibilities change. Initialization applies SQLite
 schema changes and discovery backfill in one transaction. The v0.6.0 schema
 adds per-source index measurements and updates discovery indexes and FTS triggers.
+The v0.6.1 additive schema adds external acquisition staging and independent
+export stream checkpoints without changing discovery or application IDs.
 
 ### Transitional import map
 
@@ -354,6 +356,20 @@ The Gmail connector is optional and strictly read-only:
   pages, journals, snapshots, and backups may retain bytes.
 - See [INBOX_INGESTION.md](INBOX_INGESTION.md).
 
+## External acquisition staging
+
+Neon Crawler export-v1 bundles enter through the strict offline validator and
+`jobpipe.discovery.external_acquisition`. Source registrations, document
+attempts, links, and optional body bytes remain in separate recipient-owned
+staging tables. Attempt and document identities, URLs, timestamps, HTTP
+metadata, source/link provenance, and content hashes are retained. A staged web
+document is not an extracted candidate, validated opportunity, discovery index
+record, or canonical application job. Import never fetches URLs or executes
+content. Source, document, and link cursors advance independently in the same
+SQLite transaction as records and import history. See
+[External acquisition staging](EXTERNAL_ACQUISITION.md) for contract limits,
+interfaces, and migration behavior.
+
 ## Normalization, deduplication, verification, and promotion
 
 ### Normalization and filtering
@@ -510,9 +526,9 @@ Packaging rules:
 
 The MCP server uses the official Python MCP SDK over local stdio:
 
-- **Fixed registry:** 49 named tools — 32 core tools, 8 persistent
-  shortlist-first workflow operations, and 9 supervised Greenhouse execution
-  operations. Tool descriptions, input JSON Schemas, output JSON Schemas, and
+- **Fixed registry:** 56 named tools — 32 core tools, 8 persistent
+  shortlist-first workflow operations, 9 supervised Greenhouse execution
+  operations, and 7 external acquisition operations. Tool descriptions, input JSON Schemas, output JSON Schemas, and
   annotations are advertised through `tools/list`.
 - **Strict validation:** Pydantic models reject unknown fields and coercive
   values (for example a string or boolean for `job_id`). Every response uses the
@@ -717,6 +733,13 @@ include canonical `jobs`, `applications`, discovery `discovered_jobs` and
 workflow tables, inbox account state, FTS5 projections, and active applicant
 profile state/revision metadata. Schema changes are additive migrations applied
 by local `jobpipe init`; MCP never migrates or creates databases.
+
+Job-Pipe 0.6.1 adds `external_acquisition_imports`,
+`external_acquisition_cursors`, `external_acquisition_sources`,
+`external_acquisition_documents`, `external_acquisition_links`, and
+`external_acquisition_content`. Their keys use producer identities scoped to a
+crawl. Re-running initialization preserves existing tracker history and is safe
+for v0.6.0 workspaces.
 
 Shared writes use database transactions (`BEGIN IMMEDIATE` for multi-step state
 changes), and a workspace file lock serializes ingest/workflow workers and

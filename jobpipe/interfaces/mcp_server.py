@@ -72,6 +72,8 @@ def create_server(*, enable_local_writes: bool = False, enable_source_trials: bo
     import jobpipe.application.models as execution_models
     import jobpipe.workflows.models as workflow_models
     import jobpipe.workflows.runs as workflow_runs
+    import jobpipe.discovery.external_acquisition_models as acquisition_models
+    import jobpipe.discovery.external_acquisition as acquisition
 
     policy = CapabilityPolicy(enable_local_writes=enable_local_writes, enable_source_trials=enable_source_trials,
                               enable_ingest=enable_ingest, enable_applicant_profile_read=enable_applicant_profile_read,
@@ -123,6 +125,14 @@ def create_server(*, enable_local_writes: bool = False, enable_source_trials: bo
         "get_verification_evidence": (index_models.DiscoveryInput, index_models.VerificationResult, "read_verification", "Read the bounded evidence history for one discovery."),
         "evaluate_verified_discovery": (index_models.DiscoveryInput, index_models.VerificationEvaluation, "read_applicant_profile", "Evaluate persisted authoritative evidence with the existing eligibility, fit and readiness services. Requires --enable-applicant-profile-read; private inbox text is excluded."),
         "search_verified_opportunities": (index_models.VerifiedSearch, index_models.VerifiedSearchResult, "read_applicant_profile", "Search a bounded deterministic review list using existing eligibility, fit and readiness services. Requires --enable-applicant-profile-read; includes blocked diagnostics, never submits."),
+        # Staging reads are bounded and read-only; only the inbox importer reuses save authorization.
+        "get_external_acquisition_stats": (acquisition_models.AcquisitionEmptyRequest, acquisition_models.AcquisitionOutput, None, "Read counts and retained byte totals for externally acquired documents. These records do not change canonical jobs."),
+        "get_external_acquisition_history": (acquisition_models.AcquisitionHistoryRequest, acquisition_models.AcquisitionOutput, None, "Read bounded history of validated Neon Crawler export imports."),
+        "get_external_acquisition_cursors": (acquisition_models.AcquisitionCursorRequest, acquisition_models.AcquisitionOutput, None, "Read independent external export stream cursor checkpoints."),
+        "list_external_acquisition_documents": (acquisition_models.DocumentPageRequest, acquisition_models.AcquisitionOutput, None, "List bounded untrusted acquisition attempt metadata without returning body bytes."),
+        "get_external_acquisition_provenance": (acquisition_models.ProvenanceRequest, acquisition_models.AcquisitionOutput, None, "Read bounded seed and link provenance records for one external acquisition crawl."),
+        "inspect_external_acquisition_document": (acquisition_models.DocumentRequest, acquisition_models.AcquisitionOutput, None, "Inspect one acquisition attempt, provenance fields and retained-content availability."),
+        "import_external_acquisition_bundle": (acquisition_models.AcquisitionImportRequest, acquisition_models.AcquisitionOutput, "save", "Import one validated export directory from .jobpipe/external-acquisition/inbox/<bundle-name>. Requires --enable-local-writes; it never creates employment or application records."),
     }
 
     workflow_specs = {
@@ -216,6 +226,9 @@ def create_server(*, enable_local_writes: bool = False, enable_source_trials: bo
                     policy.require("save")
             try:
                 kwargs = arguments.model_dump()
+                if params.name == "import_external_acquisition_bundle":
+                    # The strict MCP field selects a basename; the service resolves only the fixed inbox.
+                    kwargs = {"name": kwargs["bundle_name"]}
                 if params.name == "verify_discovered_job":
                     account = services.db.fetch_one("SELECT account_ref FROM inbox_account WHERE id=1") if policy.enable_inbox_read else None
                     kwargs["include_private"] = bool(account and account[0])
@@ -231,6 +244,15 @@ def create_server(*, enable_local_writes: bool = False, enable_source_trials: bo
                                     "get_verification_evidence": verification.evidence,
                                     "evaluate_verified_discovery": verification.evaluate,
                                     "search_verified_opportunities": verification.shortlist}
+                index_operations.update({
+                    "get_external_acquisition_stats": acquisition.statistics,
+                    "get_external_acquisition_history": acquisition.history,
+                    "get_external_acquisition_cursors": acquisition.cursors,
+                    "list_external_acquisition_documents": acquisition.documents,
+                    "get_external_acquisition_provenance": acquisition.provenance,
+                    "inspect_external_acquisition_document": acquisition.inspect_document,
+                    "import_external_acquisition_bundle": acquisition.import_inbox_bundle,
+                })
                 import jobpipe.application.execution as application_execution
                 execution_operations = {
                     "application_execution_start": application_execution.create_session,
@@ -306,7 +328,7 @@ def create_server(*, enable_local_writes: bool = False, enable_source_trials: bo
 def main() -> None:
     parser = argparse.ArgumentParser(description="Job-Pipe local stdio MCP server (read-only by default).")
     parser.add_argument("--workspace", type=Path, default=Path.cwd(), help="Existing workspace containing jobpipe.db and configuration.")
-    parser.add_argument("--enable-local-writes", action="store_true", help="Authorize only saving jobs and preparing local application packages.")
+    parser.add_argument("--enable-local-writes", action="store_true", help="Authorize saving jobs, preparing local packages, and importing selected external acquisition bundles from the fixed inbox.")
     parser.add_argument("--enable-source-trials", action="store_true", help="Authorize non-persistent network trials of configured/catalog sources only.")
     parser.add_argument("--enable-ingest", action="store_true", help="Authorize bounded ingestion from enabled configured sources; does not authorize source changes.")
     parser.add_argument("--enable-applicant-profile-read", action="store_true", help="Authorize applicant profile, detailed eligibility, readiness and answer reads.")

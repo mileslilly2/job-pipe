@@ -32,13 +32,20 @@ from jobpipe.preparation.readiness import get_applicant_readiness, get_applicati
 
 
 def validate_database() -> None:
-    """Inspect only; never initialize, migrate, or create a workspace database."""
+    """Inspect the complete v0.6.1 schema without initializing or migrating it.
+
+    The expected external acquisition staging tables are part of the required
+    schema. Missing tables fail closed so adapters direct the operator to the
+    explicit local `jobpipe init` migration path.
+    """
     if not db_path().is_file():
         raise ServiceError("missing_database", "No workspace database. Run `jobpipe init` from the selected workspace first.")
     try:
         with closing(sqlite3.connect(":memory:")) as expected, closing(db.connect(mode="ro")) as actual:
-            expected.executescript(db.SCHEMA)
+            # 1. Build the required schema in memory; never repair the selected workspace.
+            expected.executescript(db.SCHEMA + db.EXTERNAL_ACQUISITION_SCHEMA)
             tables = [row[0] for row in expected.execute("SELECT name FROM sqlite_master WHERE type='table' AND name != 'sqlite_sequence'")]
+            # 2. Compare required columns read-only and fail with the explicit init path.
             for table in tables:
                 # Table names come only from the application's constant schema.
                 required = {row[1] for row in expected.execute(f'PRAGMA table_info("{table}")')}

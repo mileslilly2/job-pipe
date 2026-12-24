@@ -41,6 +41,7 @@ JOB_TOOLS = {"search_jobs", "get_job", "get_fit_breakdown", "list_applications",
 WORKFLOW_TOOLS = {"search_opportunities", "get_search_results", "select_opportunities", "prepare_selected_applications", "get_review_queue", "get_workflow_status", "resume_workflow"}
 TOOLS = WORKFLOW_TOOLS | JOB_TOOLS | {"get_applicant_profile", "get_applicant_readiness", "get_application_readiness", "get_readiness_questions", "propose_applicant_facts", "get_application_answer"}
 TOOLS |= {"search_discovery_index", "get_discovered_job", "get_job_evidence", "sync_job_inbox", "get_inbox_sync_status", "list_inbox_events", "promote_discovered_job", "verify_discovered_job", "get_verification_status", "get_verification_evidence", "evaluate_verified_discovery", "search_verified_opportunities"}
+TOOLS |= {"get_external_acquisition_stats", "get_external_acquisition_history", "get_external_acquisition_cursors", "list_external_acquisition_documents", "get_external_acquisition_provenance", "inspect_external_acquisition_document", "import_external_acquisition_bundle"}
 
 
 @pytest.fixture()
@@ -120,7 +121,7 @@ def test_discovery_and_typed_schemas(agent_workspace):
                 assert tool.description
                 jsonschema.Draft202012Validator.check_schema(tool.input_schema)
                 jsonschema.Draft202012Validator.check_schema(tool.output_schema)
-                assert tool.annotations.read_only_hint == (tool.name not in {"save_job", "prepare_application", "ingest_sources", "propose_applicant_facts", "sync_job_inbox", "promote_discovered_job", "verify_discovered_job", "search_opportunities", "select_opportunities", "prepare_selected_applications", "resume_workflow"})
+                assert tool.annotations.read_only_hint == (tool.name not in {"save_job", "prepare_application", "ingest_sources", "propose_applicant_facts", "sync_job_inbox", "promote_discovered_job", "verify_discovered_job", "search_opportunities", "select_opportunities", "prepare_selected_applications", "resume_workflow", "import_external_acquisition_bundle"})
                 args = {"job_id": 1} if tool.name in {"get_job", "get_fit_breakdown", "get_job_eligibility", "save_job", "prepare_application"} else {}
                 response = await client.call_tool(tool.name, args)
                 jsonschema.validate(response.structured_content, tool.output_schema)
@@ -225,13 +226,36 @@ def test_uninitialized_database(workspace, condition):
     before = snapshot(workspace)
     async def run():
         async with stdio_client(workspace, writes=True) as client:
-            assert len((await client.list_tools()).tools) == 39
+            assert len((await client.list_tools()).tools) == 46
             assert (await invoke(client, "get_active_goal"))["configuration_origin"] == "built_in"
             for tool in JOB_TOOLS - {"get_active_goal", "trial_source", "ingest_sources"}:
                 args = {"job_id": 1} if tool in {"get_job", "get_fit_breakdown", "save_job", "prepare_application", "get_job_eligibility"} else {}
                 await invoke(client, tool, args, error="missing_database" if condition == "missing" else "invalid_database")
     asyncio.run(run())
     assert snapshot(workspace) == before
+
+
+def test_external_acquisition_mcp_inspection_and_write_gate(agent_workspace):
+    workspace, *_ = agent_workspace
+    inbox = workspace / ".jobpipe" / "external-acquisition" / "inbox" / "fixture"
+    inbox.parent.mkdir(parents=True)
+    shutil.copytree(Path(__file__).parent / "fixtures" / "neon-crawler-export-v1", inbox)
+
+    async def run():
+        async with stdio_client(workspace) as client:
+            stats = await invoke(client, "get_external_acquisition_stats")
+            assert stats["counts"]["documents"] == 0
+            await invoke(client, "import_external_acquisition_bundle", {"bundle_name": "fixture"}, error="permission_denied")
+        async with stdio_client(workspace, writes=True) as client:
+            result = await invoke(client, "import_external_acquisition_bundle", {"bundle_name": "fixture"})
+            assert result["inserted"]["documents"] == 4
+            assert (await invoke(client, "get_external_acquisition_stats"))["counts"]["documents"] == 4
+            cursor = await invoke(client, "get_external_acquisition_cursors", {"crawl_id": "4b7c10222c1a448c98c842df17b6aedd"})
+            assert {row["stream"]: row["next_after"] for row in cursor["items"]} == {"sources": 1, "documents": 4, "links": 3}
+            provenance = await invoke(client, "get_external_acquisition_provenance", {"crawl_id": "4b7c10222c1a448c98c842df17b6aedd", "limit": 10})
+            assert len(provenance["sources"]) == 1 and len(provenance["links"]) == 3
+
+    asyncio.run(run())
 
 
 def test_filters_and_canonical_cross_client_scores(agent_workspace, runner):
@@ -333,7 +357,7 @@ def test_inprocess_operations_are_offline(agent_workspace, monkeypatch):
     monkeypatch.setattr(socket.socket, "connect", forbidden)
     async def run():
         async with Client(create_server(enable_local_writes=True, enable_applicant_profile_read=True)) as client:
-            assert len((await client.list_tools()).tools) == 39
+            assert len((await client.list_tools()).tools) == 46
             await invoke(client, "get_active_goal")
             await invoke(client, "search_jobs")
             await invoke(client, "get_source_yield")
@@ -401,7 +425,7 @@ def test_stdio_stdout_is_only_protocol(workspace):
         assert receive(1)["result"]["serverInfo"]["name"] == "jobpipe"
         send({"jsonrpc": "2.0", "method": "notifications/initialized"})
         send({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
-        assert len(receive(2)["result"]["tools"]) == 39
+        assert len(receive(2)["result"]["tools"]) == 46
         process.stdin.close()
         assert process.wait(timeout=15) == 0
         assert process.stdout.read() == ""

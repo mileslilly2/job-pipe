@@ -1,0 +1,585 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Neon Crawler acquisition export v1",
+  "$defs": {
+    "manifest": {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "const": 1
+        },
+        "producer": {
+          "const": "neon-crawler"
+        },
+        "producer_version": {
+          "type": "string",
+          "pattern": "^\\d+\\.\\d+\\.\\d+$"
+        },
+        "crawl_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{32}$"
+        },
+        "profile": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "config_hash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "crawl_created_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "state": {
+          "enum": [
+            "running",
+            "paused",
+            "completed"
+          ]
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10000
+        },
+        "includes_content": {
+          "type": "boolean"
+        },
+        "files": {
+          "type": "object",
+          "properties": {
+            "sources.jsonl": {
+              "type": "object",
+              "properties": {
+                "sha256": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                },
+                "bytes": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "count": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "after": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "next_after": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "required": [
+                "sha256",
+                "bytes",
+                "count",
+                "after",
+                "next_after"
+              ],
+              "additionalProperties": false
+            },
+            "documents.jsonl": {
+              "type": "object",
+              "properties": {
+                "sha256": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                },
+                "bytes": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "count": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "after": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "next_after": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "required": [
+                "sha256",
+                "bytes",
+                "count",
+                "after",
+                "next_after"
+              ],
+              "additionalProperties": false
+            },
+            "links.jsonl": {
+              "type": "object",
+              "properties": {
+                "sha256": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                },
+                "bytes": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "count": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "after": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "next_after": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "required": [
+                "sha256",
+                "bytes",
+                "count",
+                "after",
+                "next_after"
+              ],
+              "additionalProperties": false
+            },
+            "content.jsonl": {
+              "type": "object",
+              "properties": {
+                "sha256": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                },
+                "bytes": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "count": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "after": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "next_after": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "required": [
+                "sha256",
+                "bytes",
+                "count",
+                "after",
+                "next_after"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "sources.jsonl",
+            "documents.jsonl",
+            "links.jsonl",
+            "content.jsonl"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "schema_version",
+        "producer",
+        "producer_version",
+        "crawl_id",
+        "profile",
+        "config_hash",
+        "crawl_created_at",
+        "state",
+        "limit",
+        "includes_content",
+        "files"
+      ],
+      "additionalProperties": false
+    },
+    "sources": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "crawl_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{32}$"
+        },
+        "profile": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "original_url": {
+          "type": "string",
+          "maxLength": 8192
+        },
+        "normalized_url": {
+          "type": "string",
+          "pattern": "^https?://",
+          "maxLength": 8192
+        },
+        "provenance": {
+          "type": "string",
+          "maxLength": 8192
+        },
+        "added_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "crawl_id",
+        "profile",
+        "original_url",
+        "normalized_url",
+        "provenance",
+        "added_at"
+      ],
+      "additionalProperties": false
+    },
+    "documents": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "document_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "crawl_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{32}$"
+        },
+        "attempt": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "original_url": {
+          "type": "string",
+          "maxLength": 8192
+        },
+        "normalized_url": {
+          "type": "string",
+          "pattern": "^https?://",
+          "maxLength": 8192
+        },
+        "parent_url": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^https?://",
+              "maxLength": 8192
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "final_url": {
+          "type": "string",
+          "pattern": "^https?://",
+          "maxLength": 8192
+        },
+        "depth": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "discovered_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "retrieved_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "fetch_status": {
+          "enum": [
+            "fetched",
+            "not_modified",
+            "excluded",
+            "failed",
+            "retryable"
+          ]
+        },
+        "frontier_state": {
+          "enum": [
+            "completed",
+            "excluded",
+            "failed",
+            "retryable"
+          ]
+        },
+        "processing_status": {
+          "enum": [
+            "parsed",
+            "truncated",
+            "not_applicable",
+            "failed"
+          ]
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 8192
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "http_status": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 100,
+              "maximum": 599
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "content_type": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 512
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "content_length": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "content_hash": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "duplicate": {
+          "type": "boolean"
+        },
+        "retained": {
+          "type": "boolean"
+        },
+        "etag": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 1024
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "last_modified": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 128
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "redirects": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "url": {
+                "type": "string",
+                "pattern": "^https?://",
+                "maxLength": 8192
+              },
+              "status": {
+                "type": "integer",
+                "minimum": 100,
+                "maximum": 599
+              }
+            },
+            "required": [
+              "url",
+              "status"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 11
+        },
+        "cache_document_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cache_control": {
+          "type": [
+            "null",
+            "string"
+          ],
+          "maxLength": 2048
+        },
+        "vary": {
+          "type": [
+            "null",
+            "string"
+          ],
+          "maxLength": 2048
+        }
+      },
+      "required": [
+        "id",
+        "document_id",
+        "crawl_id",
+        "attempt",
+        "original_url",
+        "normalized_url",
+        "parent_url",
+        "final_url",
+        "depth",
+        "discovered_at",
+        "retrieved_at",
+        "fetch_status",
+        "frontier_state",
+        "processing_status",
+        "reason",
+        "http_status",
+        "content_type",
+        "content_length",
+        "content_hash",
+        "duplicate",
+        "retained",
+        "etag",
+        "last_modified",
+        "redirects",
+        "cache_document_id",
+        "cache_control",
+        "vary"
+      ],
+      "additionalProperties": false
+    },
+    "links": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "crawl_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{32}$"
+        },
+        "parent_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "parent_url": {
+          "type": "string",
+          "pattern": "^https?://",
+          "maxLength": 8192
+        },
+        "original_url": {
+          "type": "string",
+          "maxLength": 8192
+        },
+        "target_url": {
+          "type": "string",
+          "pattern": "^https?://",
+          "maxLength": 8192
+        },
+        "decision": {
+          "enum": [
+            "depth",
+            "scope",
+            "known",
+            "discovery_budget",
+            "scheduled"
+          ]
+        },
+        "discovered_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "crawl_id",
+        "parent_id",
+        "parent_url",
+        "original_url",
+        "target_url",
+        "decision",
+        "discovered_at"
+      ],
+      "additionalProperties": false
+    },
+    "content": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "crawl_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{32}$"
+        },
+        "content_length": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "body_base64": {
+          "type": "string",
+          "maxLength": 22369624
+        }
+      },
+      "required": [
+        "id",
+        "crawl_id",
+        "content_length",
+        "body_base64"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

@@ -1,13 +1,15 @@
-# Job-Pipe agent interface (v0.6.0)
+# Job-Pipe agent interface (v0.6.1)
 
 Extraction audit and reprocessing are local inbox CLI operations. They do not
 grant MCP clients Gmail access or an indirect write capability; existing discovery
 permissions and public/private search boundaries continue to apply.
 
-Job-Pipe provides 49 local MCP tools over stdio: 32 core tools documented below,
+Job-Pipe provides 56 local MCP tools over stdio: 32 core tools documented below,
 8 persistent workflow operations documented in
-[agent workflows](agent-workflows.md), and 9 supervised Greenhouse execution
-operations documented in [application execution](APPLICATION_EXECUTION.md). An
+[agent workflows](agent-workflows.md), 9 supervised Greenhouse execution
+operations documented in [application execution](APPLICATION_EXECUTION.md), and
+7 external acquisition staging tools documented in
+[external acquisition](EXTERNAL_ACQUISITION.md). An
 agent discovers tools and exchanges structured data without reading Python source,
 issuing SQL, or parsing terminal tables. Job-Pipe supplies tools; it does not run
 an LLM.
@@ -22,7 +24,8 @@ are required. From an existing checkout, using fish-compatible commands:
 ./venv/bin/python -m jobpipe.mcp_server --workspace /home/miles/Documents/job-pipe
 ```
 
-The default mode is **read-only**. To authorize the two bounded local writes:
+The default mode is **read-only**. To authorize bounded local writes, including
+external acquisition import from the fixed inbox:
 
 ```fish
 ./venv/bin/python -m jobpipe.mcp_server --workspace /home/miles/Documents/job-pipe --enable-local-writes --enable-applicant-profile-read
@@ -167,11 +170,25 @@ return `items`, `total`, `limit`, `offset`, and nullable `next_offset`.
 | `get_verification_evidence` | `discovery_id` | Persisted source and field provenance for verification attempts |
 | `evaluate_verified_discovery` | `discovery_id` | Existing eligibility, canonical fit and application-readiness results; requires applicant-profile read |
 | `search_verified_opportunities` | Bounded pagination and optional eligibility status | Deterministic human-review shortlist with readiness and diagnostic states; requires applicant-profile read |
+| `get_external_acquisition_stats` | None | Staged crawl, source, attempt, link and body counts; no canonical records are created |
+| `get_external_acquisition_history` | `limit` (1–100) | Bounded Neon Crawler import history and recorded stream cursors |
+| `get_external_acquisition_cursors` | Optional producer `crawl_id` | Independent source, document and link checkpoint values |
+| `list_external_acquisition_documents` | `crawl_id`, `limit` (1–100), `offset` | Attempt metadata and provenance; body bytes are never returned |
+| `get_external_acquisition_provenance` | `crawl_id`, `limit` (1–100), `offset` | Seed registrations and link edges with original references |
+| `inspect_external_acquisition_document` | `crawl_id`, producer attempt ID | One full acquisition record and retained-content availability |
+| `import_external_acquisition_bundle` | `bundle_name` | Imports one validated bundle from `.jobpipe/external-acquisition/inbox/`; requires `--enable-local-writes` |
 
 `prepare_application` additionally accepts `mode`, default `ready_for_submission`.
 Use `draft_preparation` explicitly for needs-review jobs. Its output adds the
 actual stored mode and structured `readiness`; an existing draft is never
 silently promoted when reused.
+
+External acquisition import uses the same bounded local-write capability. Put a
+reviewed bundle under `.jobpipe/external-acquisition/inbox/<name>/` and pass only
+the directory name to MCP. Read-only staging inspection is available by default
+after `jobpipe init` installs the schema. See
+[External acquisition staging](EXTERNAL_ACQUISITION.md) for validation and CLI
+examples.
 
 ### Discovery runs and trials
 

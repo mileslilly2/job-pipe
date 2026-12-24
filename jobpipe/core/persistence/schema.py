@@ -74,3 +74,40 @@ BEGIN
 END;
 """
 SCHEMA += OPPORTUNITY_SCHEMA
+
+# External acquisition is a staging layer, separate from extracted candidates
+# and canonical discovery/application tables. Producer IDs remain opaque and are
+# scoped by crawl; source/document/link checkpoints are independent by stream.
+EXTERNAL_ACQUISITION_SCHEMA = """
+CREATE TABLE IF NOT EXISTS external_acquisition_imports (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, crawl_id TEXT NOT NULL,
+    bundle_sha256 TEXT NOT NULL UNIQUE, producer_version TEXT NOT NULL,
+    imported_at TEXT NOT NULL, source_count INTEGER NOT NULL,
+    document_count INTEGER NOT NULL, link_count INTEGER NOT NULL,
+    content_count INTEGER NOT NULL, cursors_json TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS external_acquisition_cursors (
+    crawl_id TEXT NOT NULL, stream TEXT NOT NULL CHECK(stream IN ('sources','documents','links')),
+    next_after INTEGER NOT NULL CHECK(next_after >= 0), updated_at TEXT NOT NULL,
+    PRIMARY KEY(crawl_id, stream)
+);
+-- Raw producer JSON preserves fields Job-Pipe does not yet interpret.
+CREATE TABLE IF NOT EXISTS external_acquisition_sources (
+    crawl_id TEXT NOT NULL, id TEXT NOT NULL, record_json TEXT NOT NULL,
+    PRIMARY KEY(crawl_id,id)
+);
+CREATE TABLE IF NOT EXISTS external_acquisition_documents (
+    crawl_id TEXT NOT NULL, id TEXT NOT NULL, document_id TEXT NOT NULL,
+    content_hash TEXT, record_json TEXT NOT NULL, PRIMARY KEY(crawl_id,id)
+);
+CREATE INDEX IF NOT EXISTS idx_external_documents_identity
+    ON external_acquisition_documents(crawl_id,document_id);
+CREATE TABLE IF NOT EXISTS external_acquisition_links (
+    crawl_id TEXT NOT NULL, id TEXT NOT NULL, parent_id TEXT NOT NULL,
+    record_json TEXT NOT NULL, PRIMARY KEY(crawl_id,id)
+);
+CREATE TABLE IF NOT EXISTS external_acquisition_content (
+    crawl_id TEXT NOT NULL, id TEXT NOT NULL, content_length INTEGER NOT NULL,
+    body BLOB NOT NULL, PRIMARY KEY(crawl_id,id)
+);
+"""
