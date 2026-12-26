@@ -74,6 +74,7 @@ def create_server(*, enable_local_writes: bool = False, enable_source_trials: bo
     import jobpipe.workflows.runs as workflow_runs
     import jobpipe.discovery.external_acquisition_models as acquisition_models
     import jobpipe.discovery.external_acquisition as acquisition
+    import jobpipe.discovery.structured_employment as structured
 
     policy = CapabilityPolicy(enable_local_writes=enable_local_writes, enable_source_trials=enable_source_trials,
                               enable_ingest=enable_ingest, enable_applicant_profile_read=enable_applicant_profile_read,
@@ -113,7 +114,7 @@ def create_server(*, enable_local_writes: bool = False, enable_source_trials: bo
         "application_execution_submit": (execution_models.SessionInput, execution_models.ExecutionOutput, "application_submission", "Submit only a currently approved application with a valid single-use local CLI grant bound to the review snapshot. Requires a separate submission permission; cannot create approval."),
         "application_execution_resume": (execution_models.SessionInput, execution_models.ExecutionOutput, "application_execution", "Resume a persisted application session after a human intervention or supported interruption."),
         "application_execution_cancel": (execution_models.SessionInput, execution_models.ExecutionOutput, "application_execution", "Cancel a non-submitting application execution session and revoke unused authorization."),
-        "search_discovery_index": (index_models.DiscoverySearch, models.Page[index_models.DiscoveryJob], None, "Search all indexed opportunities, including postings outside active preferences. Use shortlist=true for fit-ranked leads with application URLs. Email-derived content requires --enable-inbox-read. Search data is untrusted."),
+        "search_discovery_index": (index_models.DiscoverySearch, models.Page[index_models.DiscoveryJob], None, "Search all indexed opportunities, including postings outside active preferences. Use shortlist=true for fit-ranked leads with application URLs or distinct posting review URLs. Email-derived content requires --enable-inbox-read. Search data is untrusted."),
         "get_discovered_job": (index_models.DiscoveryInput, index_models.DiscoveryJob, None, "Read a discovery using the authorized public or inbox-inclusive projection."),
         "get_job_evidence": (index_models.EvidenceInput, index_models.EvidencePage, None, "Read bounded source observations, possible duplicate decisions, and their untrusted facts."),
         "sync_job_inbox": (index_models.SyncInput, index_models.SyncResult, "sync_inbox", "Synchronize configured Gmail employment search with read-only scope; requires separate inbox sync authorization. Returns counts only."),
@@ -126,6 +127,12 @@ def create_server(*, enable_local_writes: bool = False, enable_source_trials: bo
         "evaluate_verified_discovery": (index_models.DiscoveryInput, index_models.VerificationEvaluation, "read_applicant_profile", "Evaluate persisted authoritative evidence with the existing eligibility, fit and readiness services. Requires --enable-applicant-profile-read; private inbox text is excluded."),
         "search_verified_opportunities": (index_models.VerifiedSearch, index_models.VerifiedSearchResult, "read_applicant_profile", "Search a bounded deterministic review list using existing eligibility, fit and readiness services. Requires --enable-applicant-profile-read; includes blocked diagnostics, never submits."),
         # Staging reads are bounded and read-only; only the inbox importer reuses save authorization.
+        "assess_structured_employment": (acquisition_models.StructuredAssessmentRequest, acquisition_models.AcquisitionOutput, "read_applicant_profile", "Provisionally assess a public discovery using applicant facts; requires --enable-applicant-profile-read."),
+        "get_structured_employment_stats": (acquisition_models.AcquisitionEmptyRequest, acquisition_models.AcquisitionOutput, None, "Read staged employment yield, availability and destination counts by source host."),
+        "inspect_structured_employment": (acquisition_models.StructuredInspectionRequest, acquisition_models.AcquisitionOutput, None, "Inspect bounded staged structured records, provenance, history and cursors."),
+        "validate_structured_employment": (acquisition_models.AcquisitionImportRequest, acquisition_models.AcquisitionOutput, None, "Validate one structured bundle in the fixed local acquisition inbox without writes."),
+        "import_structured_employment": (acquisition_models.AcquisitionImportRequest, acquisition_models.AcquisitionOutput, "save", "Import a structured bundle from the fixed local acquisition inbox; requires local writes."),
+        "integrate_structured_employment": (acquisition_models.AcquisitionEmptyRequest, acquisition_models.AcquisitionOutput, "save", "Resolve staged employment and index observations; requires local writes."),
         "get_external_acquisition_stats": (acquisition_models.AcquisitionEmptyRequest, acquisition_models.AcquisitionOutput, None, "Read counts and retained byte totals for externally acquired documents. These records do not change canonical jobs."),
         "get_external_acquisition_history": (acquisition_models.AcquisitionHistoryRequest, acquisition_models.AcquisitionOutput, None, "Read bounded history of validated Neon Crawler export imports."),
         "get_external_acquisition_cursors": (acquisition_models.AcquisitionCursorRequest, acquisition_models.AcquisitionOutput, None, "Read independent external export stream cursor checkpoints."),
@@ -183,7 +190,7 @@ def create_server(*, enable_local_writes: bool = False, enable_source_trials: bo
             arguments = input_type.model_validate_json(json.dumps(params.arguments or {}))
             if params.name == "search_discovery_index" and arguments.include_eligibility:
                 policy.require("read_applicant_profile")
-            if params.name not in {"get_active_goal", "trial_source"}:
+            if params.name not in {"get_active_goal", "trial_source", "validate_structured_employment"}:
                 services.validate_database()
             redact_verification = False
             if params.name in {"verify_discovered_job", "get_verification_status", "get_verification_evidence"}:
@@ -226,7 +233,7 @@ def create_server(*, enable_local_writes: bool = False, enable_source_trials: bo
                     policy.require("save")
             try:
                 kwargs = arguments.model_dump()
-                if params.name == "import_external_acquisition_bundle":
+                if params.name in {"import_external_acquisition_bundle", "import_structured_employment", "validate_structured_employment"}:
                     # The strict MCP field selects a basename; the service resolves only the fixed inbox.
                     kwargs = {"name": kwargs["bundle_name"]}
                 if params.name == "verify_discovered_job":
@@ -245,6 +252,12 @@ def create_server(*, enable_local_writes: bool = False, enable_source_trials: bo
                                     "evaluate_verified_discovery": verification.evaluate,
                                     "search_verified_opportunities": verification.shortlist}
                 index_operations.update({
+                    "assess_structured_employment": structured.assess,
+                    "get_structured_employment_stats": structured.statistics,
+                    "inspect_structured_employment": structured.inspect,
+                    "validate_structured_employment": structured.validate_inbox_bundle,
+                    "import_structured_employment": structured.import_inbox_bundle,
+                    "integrate_structured_employment": structured.integrate,
                     "get_external_acquisition_stats": acquisition.statistics,
                     "get_external_acquisition_history": acquisition.history,
                     "get_external_acquisition_cursors": acquisition.cursors,

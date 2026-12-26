@@ -111,3 +111,34 @@ CREATE TABLE IF NOT EXISTS external_acquisition_content (
     body BLOB NOT NULL, PRIMARY KEY(crawl_id,id)
 );
 """
+
+STRUCTURED_EMPLOYMENT_SCHEMA = """
+CREATE TABLE IF NOT EXISTS structured_imports (
+ id INTEGER PRIMARY KEY, bundle_sha256 TEXT NOT NULL UNIQUE, crawl_id TEXT NOT NULL,
+ imported_at TEXT NOT NULL, manifest_json TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS structured_cursors (
+ crawl_id TEXT NOT NULL, stream TEXT NOT NULL, next_after INTEGER NOT NULL,
+ updated_at TEXT NOT NULL, PRIMARY KEY(crawl_id,stream)
+);
+CREATE TABLE IF NOT EXISTS structured_attempts (
+ crawl_id TEXT NOT NULL, id TEXT NOT NULL, record_json TEXT NOT NULL,
+ PRIMARY KEY(crawl_id,id)
+);
+CREATE TABLE IF NOT EXISTS structured_reviews (
+ id INTEGER PRIMARY KEY, crawl_id TEXT NOT NULL, record_id TEXT NOT NULL,
+ status TEXT NOT NULL CHECK(status IN ('confirmed_individual','needs_validation')),
+ note TEXT NOT NULL, reviewed_at TEXT NOT NULL,
+ FOREIGN KEY(crawl_id,record_id) REFERENCES structured_records(crawl_id,id)
+);
+CREATE INDEX IF NOT EXISTS idx_structured_reviews_record ON structured_reviews(crawl_id,record_id,id);
+CREATE TABLE IF NOT EXISTS structured_records (
+ crawl_id TEXT NOT NULL, id TEXT NOT NULL, extraction_id TEXT NOT NULL,
+ record_json TEXT NOT NULL, discovery_id INTEGER REFERENCES discovered_jobs(id),
+ resolution TEXT NOT NULL, PRIMARY KEY(crawl_id,id)
+);
+CREATE INDEX IF NOT EXISTS idx_structured_record_source ON structured_records(
+ json_extract(record_json,'$.source.source_url'), json_extract(record_json,'$.extractor.schema')
+);
+CREATE INDEX IF NOT EXISTS idx_structured_record_extraction ON structured_records(crawl_id,extraction_id);
+"""

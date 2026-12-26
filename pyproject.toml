@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "jobpipe"
-version = "0.6.1"
+version = "0.6.2"
 description = "Local-first CLI for repetitive job application preparation."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -50,6 +50,9 @@ jobpipe = [
   "templates/*.j2",
   "templates/web/*.html",
   "discovery/external-acquisition-export-v1.schema.json",
+  "discovery/structured-export-v1.schema.json",
+  "discovery/record-employment-v1.json",
+  "discovery/record-funding-v1.json",
 ]
 
 [tool.pytest.ini_options]

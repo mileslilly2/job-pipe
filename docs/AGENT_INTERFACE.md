@@ -1,14 +1,14 @@
-# Job-Pipe agent interface (v0.6.1)
+# Job-Pipe agent interface (v0.6.2)
 
 Extraction audit and reprocessing are local inbox CLI operations. They do not
 grant MCP clients Gmail access or an indirect write capability; existing discovery
 permissions and public/private search boundaries continue to apply.
 
-Job-Pipe provides 56 local MCP tools over stdio: 32 core tools documented below,
+Job-Pipe provides 62 local MCP tools over stdio: 32 core tools documented below,
 8 persistent workflow operations documented in
 [agent workflows](agent-workflows.md), 9 supervised Greenhouse execution
 operations documented in [application execution](APPLICATION_EXECUTION.md), and
-7 external acquisition staging tools documented in
+7 external acquisition staging tools and 6 structured employment tools documented in
 [external acquisition](EXTERNAL_ACQUISITION.md). An
 agent discovers tools and exchanges structured data without reading Python source,
 issuing SQL, or parsing terminal tables. Job-Pipe supplies tools; it does not run
@@ -188,7 +188,7 @@ reviewed bundle under `.jobpipe/external-acquisition/inbox/<name>/` and pass onl
 the directory name to MCP. Read-only staging inspection is available by default
 after `jobpipe init` installs the schema. See
 [External acquisition staging](EXTERNAL_ACQUISITION.md) for validation and CLI
-examples.
+examples. Structured employment tools and their separate capability gates are documented in [structured employment](STRUCTURED_EMPLOYMENT.md). Discovery results expose `review_url` separately from `application_url`; a review URL can support shortlisting without asserting a verified application destination.
 
 ### Discovery runs and trials
 

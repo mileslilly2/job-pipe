@@ -54,8 +54,8 @@ class DiscoverySearch(Pagination):
         posted_since: Inclusive UTC publication date; unknown dates fail it.
         application_status: Tracker status or ``untracked``.
         min_fit: Inclusive threshold on the current canonical 0–100 fit score.
-        shortlist: Rank open or reviewable opportunities with application URLs,
-            excluding already actioned jobs.
+        shortlist: Rank open or reviewable opportunities with an application
+            URL or a separate posting review URL, excluding already actioned jobs.
         remote_country: Two-letter code explicitly supported by remote location metadata.
     """
 
@@ -303,7 +303,12 @@ class DiscoveryJob(BaseModel):
         fit_score: Nullable integer fit score with no defined range or units;
             defaults to None.
         application_status: Current tracker status, or None for an untracked discovery.
-        application_url: Usable posting or application URL, when available.
+        application_url: Application URL, or a legacy source fallback where permitted.
+        review_url: Individual posting page for review, not a verified application URL.
+        application_url_unknown: Whether the structured producer URL is unknown.
+        application_destination_unknown: Whether no observed destination is available.
+        application_destination_status: Observed, inferred, or missing destination status.
+        observed_application_destination: Unverified source-supported URL or email evidence.
         application_method: Manual, potential supervised Greenhouse, or unknown.
         job_id: Primary canonical job ID, if linked.
         requires_availability_check: Whether current evidence falls short of observed open.
@@ -349,6 +354,11 @@ class DiscoveryJob(BaseModel):
     fit_score: int | None = None
     application_status: str | None = None
     application_url: str | None = None
+    review_url: str | None = None
+    application_url_unknown: bool | None = None
+    application_destination_unknown: bool | None = None
+    application_destination_status: Literal["observed_unverified", "inferred_unverified", "missing"] | None = None
+    observed_application_destination: dict[str, Any] | None = None
     application_method: Literal["manual", "supervised_greenhouse", "unknown"] = "unknown"
     job_id: int | None = None
     requires_availability_check: bool = True

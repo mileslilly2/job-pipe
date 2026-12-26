@@ -50,3 +50,16 @@ class AcquisitionOutput(BaseModel):
 class AcquisitionCursorRequest(AcquisitionRequest):
     """Optionally select one crawl's independent stream cursors."""
     crawl_id: str | None = Field(default=None, min_length=32, max_length=32, pattern="^[0-9a-f]{32}$")
+
+
+class StructuredAssessmentRequest(AcquisitionRequest):
+    """Select one public discovery for provisional applicant assessment."""
+    discovery_id: int = Field(ge=1)
+
+
+class StructuredInspectionRequest(AcquisitionRequest):
+    """Bound and optionally select structured producer record inspection."""
+    limit: int = Field(default=20, ge=1, le=100)
+    offset: int = Field(default=0, ge=0)
+    crawl_id: str | None = Field(default=None, min_length=32, max_length=32, pattern="^[0-9a-f]{32}$")
+    record_id: str | None = Field(default=None, min_length=64, max_length=64, pattern="^[0-9a-f]{64}$")

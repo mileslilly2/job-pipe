@@ -47,7 +47,9 @@ def _output(value, as_json: bool) -> None:
                                f" · method {item.get('application_method', 'unknown')}")
                 if item.get("sources"):
                     typer.echo("  Sources: " + ", ".join(item["sources"]))
-                if item.get("apply_url") or item.get("source_url"):
+                if item.get("review_url") and not discovery_index.best_application_url(item):
+                    typer.echo("  Review URL: " + item["review_url"])
+                elif item.get("apply_url") or item.get("source_url"):
                     typer.echo("  URL: " + (discovery_index.best_application_url(item) or "unavailable"))
                 if item.get("missing_fields"):
                     typer.echo("  Missing: " + ", ".join(item["missing_fields"]))

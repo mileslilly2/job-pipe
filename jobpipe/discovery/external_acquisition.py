@@ -16,7 +16,7 @@ from typing import Any, Iterator
 from jsonschema import Draft202012Validator, FormatChecker
 
 from jobpipe.core.persistence.database import connect
-from jobpipe.core.errors import ServiceError
+from jobpipe.discovery.external_contracts import ExternalAcquisitionError, check_staged_references
 
 STREAMS = ("sources", "documents", "links", "content")
 CURSOR_STREAMS = ("sources", "documents", "links")
@@ -27,12 +27,6 @@ MAX_RECORDS = 10_000
 SCHEMA_PATH = Path(__file__).with_name("external-acquisition-export-v1.schema.json")
 _VALIDATOR = Draft202012Validator(json.loads(SCHEMA_PATH.read_text(encoding="utf-8")), format_checker=FormatChecker())
 
-
-class ExternalAcquisitionError(ServiceError):
-    """A bundle violates the producer contract or recipient safety limits."""
-
-    def __init__(self, message: str):
-        super().__init__("invalid_external_bundle", message)
 
 
 def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -317,6 +311,9 @@ def import_bundle(path: str | Path) -> dict[str, Any]:
                     elif stream == "sources" and not existing:
                         conn.execute("INSERT INTO external_acquisition_sources VALUES(?,?,?)", (crawl_id,record_id,encoded))
                         inserted[stream] += 1
+            # Resolve already staged structured references before committing the
+            # acquisition slice so conflicting dependencies cannot advance cursors.
+            check_staged_references(conn, crawl_id)
             # 5. Detect bundle mutation during import before persisting checkpoints.
             if validate_bundle(root)["bundle_sha256"] != summary["bundle_sha256"]:
                 raise ExternalAcquisitionError("bundle changed during import")

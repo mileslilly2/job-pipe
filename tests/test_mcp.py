@@ -41,6 +41,7 @@ JOB_TOOLS = {"search_jobs", "get_job", "get_fit_breakdown", "list_applications",
 WORKFLOW_TOOLS = {"search_opportunities", "get_search_results", "select_opportunities", "prepare_selected_applications", "get_review_queue", "get_workflow_status", "resume_workflow"}
 TOOLS = WORKFLOW_TOOLS | JOB_TOOLS | {"get_applicant_profile", "get_applicant_readiness", "get_application_readiness", "get_readiness_questions", "propose_applicant_facts", "get_application_answer"}
 TOOLS |= {"search_discovery_index", "get_discovered_job", "get_job_evidence", "sync_job_inbox", "get_inbox_sync_status", "list_inbox_events", "promote_discovered_job", "verify_discovered_job", "get_verification_status", "get_verification_evidence", "evaluate_verified_discovery", "search_verified_opportunities"}
+TOOLS |= {"get_structured_employment_stats", "validate_structured_employment", "assess_structured_employment", "inspect_structured_employment", "import_structured_employment", "integrate_structured_employment"}
 TOOLS |= {"get_external_acquisition_stats", "get_external_acquisition_history", "get_external_acquisition_cursors", "list_external_acquisition_documents", "get_external_acquisition_provenance", "inspect_external_acquisition_document", "import_external_acquisition_bundle"}
 
 
@@ -121,7 +122,7 @@ def test_discovery_and_typed_schemas(agent_workspace):
                 assert tool.description
                 jsonschema.Draft202012Validator.check_schema(tool.input_schema)
                 jsonschema.Draft202012Validator.check_schema(tool.output_schema)
-                assert tool.annotations.read_only_hint == (tool.name not in {"save_job", "prepare_application", "ingest_sources", "propose_applicant_facts", "sync_job_inbox", "promote_discovered_job", "verify_discovered_job", "search_opportunities", "select_opportunities", "prepare_selected_applications", "resume_workflow", "import_external_acquisition_bundle"})
+                assert tool.annotations.read_only_hint == (tool.name not in {"save_job", "prepare_application", "ingest_sources", "propose_applicant_facts", "sync_job_inbox", "promote_discovered_job", "verify_discovered_job", "search_opportunities", "select_opportunities", "prepare_selected_applications", "resume_workflow", "import_external_acquisition_bundle", "import_structured_employment", "integrate_structured_employment"})
                 args = {"job_id": 1} if tool.name in {"get_job", "get_fit_breakdown", "get_job_eligibility", "save_job", "prepare_application"} else {}
                 response = await client.call_tool(tool.name, args)
                 jsonschema.validate(response.structured_content, tool.output_schema)
@@ -226,7 +227,7 @@ def test_uninitialized_database(workspace, condition):
     before = snapshot(workspace)
     async def run():
         async with stdio_client(workspace, writes=True) as client:
-            assert len((await client.list_tools()).tools) == 46
+            assert len((await client.list_tools()).tools) == 52
             assert (await invoke(client, "get_active_goal"))["configuration_origin"] == "built_in"
             for tool in JOB_TOOLS - {"get_active_goal", "trial_source", "ingest_sources"}:
                 args = {"job_id": 1} if tool in {"get_job", "get_fit_breakdown", "save_job", "prepare_application", "get_job_eligibility"} else {}
@@ -357,7 +358,7 @@ def test_inprocess_operations_are_offline(agent_workspace, monkeypatch):
     monkeypatch.setattr(socket.socket, "connect", forbidden)
     async def run():
         async with Client(create_server(enable_local_writes=True, enable_applicant_profile_read=True)) as client:
-            assert len((await client.list_tools()).tools) == 46
+            assert len((await client.list_tools()).tools) == 52
             await invoke(client, "get_active_goal")
             await invoke(client, "search_jobs")
             await invoke(client, "get_source_yield")
@@ -425,7 +426,7 @@ def test_stdio_stdout_is_only_protocol(workspace):
         assert receive(1)["result"]["serverInfo"]["name"] == "jobpipe"
         send({"jsonrpc": "2.0", "method": "notifications/initialized"})
         send({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
-        assert len(receive(2)["result"]["tools"]) == 46
+        assert len(receive(2)["result"]["tools"]) == 52
         process.stdin.close()
         assert process.wait(timeout=15) == 0
         assert process.stdout.read() == ""
@@ -435,3 +436,48 @@ def test_stdio_stdout_is_only_protocol(workspace):
         if process.poll() is None:
             process.kill()
             process.wait()
+
+
+def test_structured_employment_capability_boundaries(agent_workspace):
+    """Structured validation is read-only; importing and integration need writes."""
+    workspace, *_ = agent_workspace
+    fixture = Path(__file__).parent / "fixtures" / "neon-structured-v1"
+    inbox = workspace / ".jobpipe" / "external-acquisition" / "inbox" / "structured"
+    inbox.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copytree(fixture, inbox)
+
+    async def run():
+        async with Client(create_server()) as client:
+            summary = await invoke(client, "validate_structured_employment", {"bundle_name": "structured"})
+            assert summary["counts"]["records"] == 8
+            await invoke(client, "import_structured_employment", {"bundle_name": "structured"}, error="permission_denied")
+            await invoke(client, "integrate_structured_employment", error="permission_denied")
+            await invoke(client, "assess_structured_employment", {"discovery_id": 1}, error="permission_denied")
+        async with Client(create_server(enable_local_writes=True)) as client:
+            receipt = await invoke(client, "import_structured_employment", {"bundle_name": "structured"})
+            assert not receipt["idempotent_replay"]
+            page = await invoke(client, "inspect_structured_employment", {"limit": 2})
+            assert page["total"] == 8 and len(page["records"]) == 2
+            assert (await invoke(client, "integrate_structured_employment"))["unresolved"] > 0
+    asyncio.run(run())
+
+
+def test_mcp_shortlist_exposes_review_url_without_application_url(agent_workspace):
+    """An unverified posting enters manual review without a fabricated destination."""
+    import jobpipe.discovery.index as index
+    workspace, *_ = agent_workspace
+    with db.connect() as conn:
+        did, _ = index.add_observation(conn, {"company": "Review Example", "title": "Engineer",
+            "source_url": "https://example.org/jobs/123", "review_url": "https://example.org/jobs/123",
+            "application_url_unknown": True, "application_destination_unknown": True,
+            "application_destination_status": "missing"}, source_type="external_structured",
+            source_id="neon:test", document_id="record")
+
+    async def run():
+        async with Client(create_server()) as client:
+            result = await invoke(client, "search_discovery_index", {"company": "Review Example", "shortlist": True})
+            item = next(row for row in result["items"] if row["discovery_id"] == did)
+            assert item["review_url"] == "https://example.org/jobs/123"
+            assert item["application_url"] is None
+            assert item["application_destination_status"] == "missing"
+    asyncio.run(run())

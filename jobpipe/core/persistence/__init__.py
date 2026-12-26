@@ -2,7 +2,7 @@
 
 Workspace initialization and discovery synchronization live above this layer.
 """
-from .schema import APPLICATION_EXECUTION_SCHEMA, DISCOVERY_SCHEMA, EXTERNAL_ACQUISITION_SCHEMA, SCHEMA, WORKFLOW_SCHEMA
+from .schema import APPLICATION_EXECUTION_SCHEMA, DISCOVERY_SCHEMA, EXTERNAL_ACQUISITION_SCHEMA, SCHEMA, STRUCTURED_EMPLOYMENT_SCHEMA, WORKFLOW_SCHEMA
 from .database import connect, initialize_schema
 from .jobs import (
     due_followups,

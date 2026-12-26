@@ -211,6 +211,22 @@ def _shared_endpoint(url: str) -> bool:
     return not parts.query and parts.path.rstrip("/").lower() in {"", "/apply", "/application", "/jobs", "/careers"}
 
 
+def flag_ambiguous_posting_url(conn: sqlite3.Connection, url: str) -> None:
+    """Quarantine a URL shared by multiple positions inside the caller's transaction.
+
+    Existing discovery and application records remain intact; future URL-only
+    matches cannot use this ambiguous key until it is explicitly resolved.
+
+    Args:
+        conn: Caller-owned SQLite transaction.
+        url: The shared posting URL whose identity must be quarantined.
+    """
+    key = _posting_url(url)
+    if key:
+        conn.execute("INSERT OR IGNORE INTO discovery_identity_conflicts(kind,value) VALUES('posting_url',?)", (key,))
+        conn.execute("DELETE FROM discovery_identities WHERE kind='posting_url' AND value=?", (key,))
+
+
 def _identity_urls(facts: dict[str, Any]) -> set[str]:
     """Collect posting identities, avoiding generic shared application forms.
 
@@ -232,8 +248,8 @@ def _identity(provider: str | None, external_id: str | None) -> str | None:
 
 
 def best_application_url(facts: dict[str, Any]) -> str | None:
-    """Return the first safe normalized application or source URL, if present."""
-    return normalize_url(facts.get("apply_url")) or normalize_url(facts.get("source_url"))
+    """Return an application URL, or a source fallback when its use is permitted."""
+    return normalize_url(facts.get("apply_url")) or (None if facts.get("application_url_unknown", facts.get("application_destination_unknown")) else normalize_url(facts.get("source_url")))
 
 
 def _alert_identity(url: str | None) -> str | None:
@@ -352,7 +368,8 @@ def add_observation(conn: sqlite3.Connection, facts: dict[str, Any], *, source_t
                     source_id: str, document_id: str, private: bool = False,
                     authoritative: bool = False, outcome: str | None = None,
                     reasons: list[str] | None = None, canonical_job_id: int | None = None,
-                    observed_at: str | None = None, target_discovery_id: int | None = None) -> tuple[int, bool]:
+                    observed_at: str | None = None, target_discovery_id: int | None = None,
+                    use_url_identity: bool = True) -> tuple[int, bool]:
     """Add a source observation in the caller's transaction.
 
     Provider and posting URL keys can attach observations to a stable
@@ -360,14 +377,21 @@ def add_observation(conn: sqlite3.Connection, facts: dict[str, Any], *, source_t
     contributing to the public projection. Description revisions append
     evidence, while exact reobservations refresh the prior row. Return the
     retained discovery ID and whether a new observation row was inserted.
+    Set ``use_url_identity`` false for a page containing multiple positions;
+    its URL remains evidence but cannot identify a particular position.
     """
     seen_at = datetime.now(timezone.utc).isoformat(timespec="microseconds")
     observed_at = observed_at or seen_at
     facts = {k: v for k, v in facts.items() if v is not None and v != ""}
     trusted = authoritative or source_type == "canonical_import"
     provider_key = _identity(facts.get("provider"), facts.get("external_id")) if trusted else None
-    urls = sorted(_identity_urls(facts))
-    url = _posting_url(best_application_url(facts))
+    # An extracted application destination is observed, not verified, and
+    # cannot safely identify a position across channels.
+    identity_facts = {"source_url": facts.get("source_url")} if source_type == "external_structured" else facts
+    urls = sorted(_identity_urls(identity_facts)) if use_url_identity else []
+    # Keep a structured posting URL as observation evidence even when no
+    # application destination is known, enabling later exact cross-channel matches.
+    url = _posting_url(facts.get("source_url") if source_type == "external_structured" else best_application_url(facts))
     if source_type == "canonical_import" and not provider_key and not normalize_url(facts.get("source_url")):
         urls = []
     alert_key = _alert_identity(url) if private else None
@@ -414,13 +438,17 @@ def add_observation(conn: sqlite3.Connection, facts: dict[str, Any], *, source_t
                 ids.add(row[0])
     # 2. Reconcile prior URL observations, including email-first discoveries.
     private_candidates: set[int] = set()
-    for posting_url in urls if trusted and (authoritative or not provider_key) else []:
+    for posting_url in urls if trusted else []:
         if conn.execute("SELECT 1 FROM discovery_identity_conflicts WHERE kind='posting_url' AND value=?", (posting_url,)).fetchone():
             continue
         # A provider observation or explicit local import may establish a URL;
         # an email observation can only match one established by those sources.
-        candidates = {r[0] for r in conn.execute("SELECT DISTINCT discovery_id FROM job_observations WHERE source_url=?", (posting_url,))} - conflicts
+        candidates = {r[0] for r in conn.execute("SELECT DISTINCT discovery_id FROM job_observations WHERE source_url=? AND coalesce(json_extract(facts_json,'$.posting_url_identity_safe'),1)=1", (posting_url,))} - conflicts
         for candidate in sorted(candidates - ids):
+            known = {r[0] for r in conn.execute("SELECT value FROM discovery_identities WHERE kind='provider' AND discovery_id=?", (candidate,))}
+            if provider_key and any(key != provider_key and (key.partition(':')[0] == provider_key.partition(':')[0] or _shared_endpoint(posting_url)) for key in known):
+                conflicts.add(candidate)
+                continue
             if not ids:
                 if not private and not conn.execute("SELECT 1 FROM discovery_public WHERE discovery_id=?", (candidate,)).fetchone():
                     private_candidates.add(candidate)
@@ -466,7 +494,7 @@ def add_observation(conn: sqlite3.Connection, facts: dict[str, Any], *, source_t
         conn.execute("UPDATE discovered_jobs SET canonical_job_id=? WHERE id=?", (primary, discovery_id))
     # 3. Publish authoritative identity keys, then store the evidence and rebuild
     # visibility-scoped projections. Email URLs never establish public keys.
-    if authoritative or source_type == "canonical_import":
+    if authoritative or source_type in {"canonical_import", "external_structured"}:
         for kind, value in [("provider", provider_key), *[("posting_url", u) for u in urls]]:
             ambiguous = kind == "posting_url" and value and conn.execute("SELECT 1 FROM discovery_identity_conflicts WHERE kind=? AND value=?", (kind, value)).fetchone()
             if value and not ambiguous and (authoritative or kind == "provider" or not provider_key):
@@ -598,6 +626,11 @@ def refresh_projection(conn: sqlite3.Connection, discovery_id: int) -> None:
         provenance: dict[str, str] = {}
         observations = [(row, json.loads(row["facts_json"])) for row in rows]
         for row, observed in observations:
+            # A newer structured observation can explicitly leave remote work
+            # unresolved; do not silently reuse an older positive remote flag.
+            if observed.get("remote_evidence_unknown") and "remote" not in facts:
+                facts["remote"] = None
+                provenance["remote"] = row["source_id"]
             for key, value in observed.items():
                 if key not in facts and value not in (None, ""):
                     facts[key] = value
@@ -625,11 +658,13 @@ def refresh_projection(conn: sqlite3.Connection, discovery_id: int) -> None:
             explicit_status = json.loads(official["facts_json"]).get("availability")
             if explicit_status in {"closed", "unavailable", "expired", "discovered", "unverified"}:
                 status = explicit_status
+        if official is None and facts.get("availability") in {"closed", "expired"}:
+            status = facts["availability"]
         # Expiry is a lifecycle claim. Retain the most recent explicit date from
         # ATS evidence if present. A local import can set it on an unverified job.
         dates = [(row, observed["expires_at"]) for row, observed in observations
                  if observed.get("expires_at") and (row["authoritative"] or
-                    (official is None and row["source_type"] == "canonical_import"))]
+                    (official is None and row["source_type"] in {"canonical_import", "external_structured"}))]
         if dates:
             date_row, expiry = dates[0]
             facts["expires_at"] = expiry
@@ -755,8 +790,9 @@ def search(*, query: str | None = None, company: str | None = None, role_family:
     FTS accepts SQLite expressions. Skill uses a literal phrase in the title
     and description. Remote country uses explicit geography in work-location
     metadata. Date bounds are inclusive UTC calendar dates. The
-    shortlist requires a usable link and excludes terminal/uncertainly stale
-    postings and applications past saved. Local unverified leads remain
+    shortlist requires a usable application or explicit review link and excludes
+    terminal/uncertainly stale postings and applications past saved. Unverified
+    review links are never labelled application destinations. Local leads remain
     reviewable. Fit ranking evaluates all matches with one active configuration
     snapshot and uses discovery ID to break ties. Eligibility is computed only
     for the returned page when requested.
@@ -823,11 +859,11 @@ def search(*, query: str | None = None, company: str | None = None, role_family:
             values.append(value)
     if shortlist:
         where += [f"({STATUS_SQL}) IN ('open','unverified','discovered')", "p.title IS NOT NULL", "p.company IS NOT NULL",
-                  "json_extract(p.payload,'$.application_url') IS NOT NULL",
+                  "coalesce(json_extract(p.payload,'$.application_url'), json_extract(p.payload,'$.review_url')) IS NOT NULL",
                   "(a.status IS NULL OR a.status IN ('saved','analyzed','ready_to_apply'))",
                   "coalesce(j.status,'new') NOT IN ('skipped','ignored','archived','rejected','applied','interview','offer')",
                   """coalesce((SELECT r.status FROM discovery_link_reports r WHERE r.discovery_id=p.discovery_id
-                      AND r.url=json_extract(p.payload,'$.application_url') AND (r.private=0 OR ?=1)
+                      AND r.url=coalesce(json_extract(p.payload,'$.application_url'), json_extract(p.payload,'$.review_url')) AND (r.private=0 OR ?=1)
                       ORDER BY r.id DESC LIMIT 1),'unknown') != 'dead'"""]
         values.append(int(include_private))
 

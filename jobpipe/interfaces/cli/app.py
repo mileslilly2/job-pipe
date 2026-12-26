@@ -1614,5 +1614,8 @@ def sync_weights_command() -> None:
     console.print("Synchronized learned weights from feedback history.")
 
 
+from jobpipe.interfaces.cli.structured_employment import app as structured_employment_app
+app.add_typer(structured_employment_app, name="structured-employment")
+
 if __name__ == "__main__":
     app()

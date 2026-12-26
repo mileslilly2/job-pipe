@@ -142,7 +142,7 @@ points to watch if those responsibilities change. Initialization applies SQLite
 schema changes and discovery backfill in one transaction. The v0.6.0 schema
 adds per-source index measurements and updates discovery indexes and FTS triggers.
 The v0.6.1 additive schema adds external acquisition staging and independent
-export stream checkpoints without changing discovery or application IDs.
+export stream checkpoints without changing discovery or application IDs. The in-progress v0.6.2 migration adds separate structured attempt, record, receipt and cursor tables.
 
 ### Transitional import map
 
@@ -368,9 +368,11 @@ record, or canonical application job. Import never fetches URLs or executes
 content. Source, document, and link cursors advance independently in the same
 SQLite transaction as records and import history. See
 [External acquisition staging](EXTERNAL_ACQUISITION.md) for contract limits,
-interfaces, and migration behavior.
+interfaces, and migration behavior. Structured employment integration uses a separate staging layer and the discovery observation path, with unresolved references and unknown availability preserved. A distinct posting review URL supports manual shortlisting without asserting an application destination; see [structured employment integration](STRUCTURED_EMPLOYMENT.md).
 
 ## Normalization, deduplication, verification, and promotion
+
+The shared title-first role classifier recognizes Python engineer and Python developer titles as software engineering, so incidental sales or frontend description text does not determine their primary family. Existing discovery projections can be refreshed with `jobpipe discovery reindex`.
 
 ### Normalization and filtering
 
@@ -526,9 +528,9 @@ Packaging rules:
 
 The MCP server uses the official Python MCP SDK over local stdio:
 
-- **Fixed registry:** 56 named tools — 32 core tools, 8 persistent
+- **Fixed registry:** 62 named tools — 32 core tools, 8 persistent
   shortlist-first workflow operations, 9 supervised Greenhouse execution
-  operations, and 7 external acquisition operations. Tool descriptions, input JSON Schemas, output JSON Schemas, and
+  operations, 7 external acquisition operations, and 6 structured employment operations. Tool descriptions, input JSON Schemas, output JSON Schemas, and
   annotations are advertised through `tools/list`.
 - **Strict validation:** Pydantic models reject unknown fields and coercive
   values (for example a string or boolean for `job_id`). Every response uses the

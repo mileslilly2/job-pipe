@@ -4,7 +4,7 @@ Job-Pipe consumes Neon Crawler's producer-owned [export v1 contract](../../neon-
 
 ## Recipient data boundary
 
-The imported representation is an acquisition attempt, not an employment candidate. Job-Pipe stores source registrations, document attempts, link observations, optional retained content, import history, and three independent stream checkpoints in `external_acquisition_*` tables. These tables do not allocate discovery IDs or write `discovered_jobs`, `job_observations`, `jobs`, applications, applicant facts, follow-ups, or historical evidence. Later releases may add extracted candidates and validated opportunities as distinct layers.
+The imported representation is an acquisition attempt, not an employment candidate. Job-Pipe stores source registrations, document attempts, link observations, optional retained content, import history, and three independent stream checkpoints in `external_acquisition_*` tables. These tables do not allocate discovery IDs or write `discovered_jobs`, `job_observations`, `jobs`, applications, applicant facts, follow-ups, or historical evidence. The separate structured-employment recipient now stages extracted candidates in a distinct layer; see [structured employment integration](STRUCTURED_EMPLOYMENT.md).
 
 Attempt IDs and document IDs are preserved as opaque producer identities. Source IDs are scoped by crawl. The original, normalized, and final URLs, parent URL, crawl depth, discovery and retrieval times, HTTP status, content metadata, redirects, response cache metadata, seed provenance, link provenance, fetch state, processing state, and explicit retained-content references remain in the original JSON record. Bodies are stored as bytes by their SHA-256 content identity and never executed or fetched again.
 
@@ -41,4 +41,4 @@ Run `jobpipe init` in the intended workspace. It creates the additive staging ta
 
 ## Compatibility and deferred work
 
-Schema v1 is strict. Producer package versions may change without a schema change. A future incompatible contract needs an explicit recipient implementation and fixture. This release does not extract job postings, classify employment, validate open opportunities, merge discoveries, rank candidates, or create application records. It preserves the existing Greenhouse, Lever, Gmail, and manual pathways.
+Schema v1 is strict. Producer package versions may change without a schema change. A future incompatible contract needs an explicit recipient implementation and fixture. Acquisition staging itself does not extract job postings, validate open opportunities, or create application records. Structured employment integration is a separate opt-in operation. It preserves the existing Greenhouse, Lever, Gmail, and manual pathways.
