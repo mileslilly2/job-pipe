@@ -1,15 +1,17 @@
-# Job-Pipe agent interface (v0.6.2)
+# Job-Pipe agent interface (v0.6.3)
 
 Extraction audit and reprocessing are local inbox CLI operations. They do not
 grant MCP clients Gmail access or an indirect write capability; existing discovery
 permissions and public/private search boundaries continue to apply.
 
-Job-Pipe provides 62 local MCP tools over stdio: 32 core tools documented below,
+Job-Pipe provides 69 local MCP tools over stdio (59 visible with default
+permissions): 32 core tools documented below,
 8 persistent workflow operations documented in
 [agent workflows](agent-workflows.md), 9 supervised Greenhouse execution
-operations documented in [application execution](APPLICATION_EXECUTION.md), and
-7 external acquisition staging tools and 6 structured employment tools documented in
-[external acquisition](EXTERNAL_ACQUISITION.md). An
+operations documented in [application execution](APPLICATION_EXECUTION.md), 7
+external acquisition staging tools, 6 structured employment tools, and 7
+intelligence tools documented in [intelligence sidecar](INTELLIGENCE_SIDECAR.md).
+An
 agent discovers tools and exchanges structured data without reading Python source,
 issuing SQL, or parsing terminal tables. Job-Pipe supplies tools; it does not run
 an LLM.
@@ -40,8 +42,10 @@ Discovery and applicant information have separate permissions. None of these fla
 `--enable-source-trials` permits network trials of configured/catalog sources.
 `--enable-ingest` permits ingestion from enabled configured sources, including
 normal database upserts and source-run measurements. `--enable-local-writes`
-still grants only saving and preparation. No flag grants source changes,
-verified applicant edits, submission, shell, SQL, arbitrary paths or arbitrary HTTP.
+also authorizes intelligence sidecar imports and human destination reviews.
+`--enable-discovery-verification` authorizes existing ATS checks and bounded
+independent posting checks. No flag grants source changes, verified applicant
+edits, submission, shell, SQL, arbitrary paths or arbitrary HTTP.
 
 `--enable-applicant-profile-read` independently authorizes profile, readiness,
 structured answers and detailed eligibility evidence. It is also required for
@@ -177,6 +181,13 @@ return `items`, `total`, `limit`, `offset`, and nullable `next_offset`.
 | `get_external_acquisition_provenance` | `crawl_id`, `limit` (1–100), `offset` | Seed registrations and link edges with original references |
 | `inspect_external_acquisition_document` | `crawl_id`, producer attempt ID | One full acquisition record and retained-content availability |
 | `import_external_acquisition_bundle` | `bundle_name` | Imports one validated bundle from `.jobpipe/external-acquisition/inbox/`; requires `--enable-local-writes` |
+| `validate_intelligence_sidecar` | `bundle_name` | Validates one v1 sidecar in `.jobpipe/intelligence/inbox/`; read-only |
+| `import_intelligence_sidecar` | `bundle_name` | Transactional import after exact acquisition and structured references; requires `--enable-local-writes` |
+| `inspect_intelligence` | Optional crawl/record identity and pagination | Immutable history, current projection, cursor, and receipts |
+| `review_independent_opportunities` | Bounded limit and offset | Current evidence classifications, duplicate candidates, and source-host yield; read-only, requires applicant-profile read |
+| `verify_independent_opportunity` | `crawl_id`, `record_id` | One bounded GET-only check; requires `--enable-discovery-verification` |
+| `review_application_destination` | Crawl/record/observation identity, candidate index, status, evidence | Append a human route classification; requires `--enable-local-writes`, contacts no destination |
+| `prepare_independent_opportunity` | `crawl_id`, `record_id` | Explicitly create/reuse one saved-job preparation entry; requires local writes and applicant-profile read, never submits |
 
 `prepare_application` additionally accepts `mode`, default `ready_for_submission`.
 Use `draft_preparation` explicitly for needs-review jobs. Its output adds the

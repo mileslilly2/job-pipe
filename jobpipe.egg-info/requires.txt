@@ -10,6 +10,9 @@ uvicorn>=0.30
 [agent]
 mcp<3,>=2.3
 
+[browser]
+playwright<2,>=1.50
+
 [dev]
 httpx>=0.27
 pytest>=8.2

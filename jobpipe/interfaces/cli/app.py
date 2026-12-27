@@ -56,6 +56,8 @@ app.add_typer(workflow_app, name="workflow")
 # External documents have their own recipient commands; they do not flow into discovery.
 from jobpipe.interfaces.cli.external_acquisition import app as external_acquisition_app
 app.add_typer(external_acquisition_app, name="external-acquisition")
+from jobpipe.interfaces.cli.intelligence import app as intelligence_app
+app.add_typer(intelligence_app, name="intelligence")
 
 @app.command("classification-audit")
 def classification_audit(sample: Path = typer.Option(Path("diagnostics/false_negative_review.md"), "--sample"), gold: Path = typer.Option(Path("tests/fixtures/classification_gold.yaml"), "--gold"), output: Path = typer.Option(Path("diagnostics/classification_audit.json"), "--output")) -> None:

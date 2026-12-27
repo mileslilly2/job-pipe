@@ -47,7 +47,7 @@ flowchart LR
     user["Local user"]
     cli["CLI (Typer)<br/>jobpipe ..."]
     web["Local FastAPI dashboard<br/>127.0.0.1:8765"]
-    mcp["MCP stdio server<br/>fixed 49-tool registry"]
+    mcp["MCP stdio server<br/>fixed 69-tool registry"]
     services["Shared Python services<br/>search, scoring, eligibility,<br/>readiness, preparation, tracker"]
     sqlite[("jobpipe.db<br/>SQLite + FTS5")]
     config["Workspace YAML/Markdown<br/>data/, profile.md"]
@@ -142,7 +142,7 @@ points to watch if those responsibilities change. Initialization applies SQLite
 schema changes and discovery backfill in one transaction. The v0.6.0 schema
 adds per-source index measurements and updates discovery indexes and FTS triggers.
 The v0.6.1 additive schema adds external acquisition staging and independent
-export stream checkpoints without changing discovery or application IDs. The in-progress v0.6.2 migration adds separate structured attempt, record, receipt and cursor tables.
+export stream checkpoints without changing discovery or application IDs. The v0.6.2 additive schema adds separate structured attempt, record, receipt and cursor tables. The v0.6.3 additive schema adds independent intelligence cursors and receipts, immutable observations, destination reviews, and independent verification attempts. A sidecar observation joins by immutable structured record ID and must also match the acquisition attempt's crawl, document, URL, time, hash, and retention facts. Current intelligence is a query-time projection ordered by observation timestamp and identity; historical rows are never overwritten.
 
 ### Transitional import map
 
@@ -528,9 +528,9 @@ Packaging rules:
 
 The MCP server uses the official Python MCP SDK over local stdio:
 
-- **Fixed registry:** 62 named tools — 32 core tools, 8 persistent
+- **Fixed registry:** 69 named tools — 32 core tools, 8 persistent
   shortlist-first workflow operations, 9 supervised Greenhouse execution
-  operations, 7 external acquisition operations, and 6 structured employment operations. Tool descriptions, input JSON Schemas, output JSON Schemas, and
+  operations, 7 external acquisition operations, 6 structured employment operations, and 7 intelligence operations. Tool descriptions, input JSON Schemas, output JSON Schemas, and
   annotations are advertised through `tools/list`.
 - **Strict validation:** Pydantic models reject unknown fields and coercive
   values (for example a string or boolean for `job_id`). Every response uses the
@@ -565,7 +565,7 @@ grantable by tool arguments:
 | `--enable-inbox-read` | Reading locally retained email discoveries, events, and private inbox-backed data. |
 | `--enable-inbox-sync` | Bounded read-only Gmail synchronization and sanitized sync status. |
 | `--enable-discovery-promotion` | Promoting authoritative ATS discoveries, additionally requiring local writes. |
-| `--enable-discovery-verification` | Bounded direct Greenhouse/Lever verification and evidence persistence. |
+| `--enable-discovery-verification` | Bounded direct Greenhouse/Lever and imported employment posting verification with evidence persistence. |
 | `--enable-application-execution` | Supervised Greenhouse session inspection, filling, review reads, resume/cancel; not submission. |
 | `--enable-application-submission` | Submission of an already human-approved session and confirmation reconciliation; effective only together with execution and local approval. |
 
@@ -827,3 +827,11 @@ is implemented by this refactor.
   deduplication, verification, and promotion.
 - [INBOX_INGESTION.md](INBOX_INGESTION.md) — optional read-only Gmail OAuth,
   bounded sync, extraction audit/reprocess, privacy, and recovery.
+- [INTELLIGENCE_SIDECAR.md](INTELLIGENCE_SIDECAR.md) — intelligence v1 validation,
+  independent cursor, observation history, destination review, and projection.
+- [OPPORTUNITY_VERIFICATION.md](OPPORTUNITY_VERIFICATION.md) — bounded independent
+  posting verification and evidence semantics.
+- [IDENTITY_RESOLUTION.md](IDENTITY_RESOLUTION.md) — exact source identity and
+  conservative duplicate inspection.
+- [ACTIONABLE_OPPORTUNITIES.md](ACTIONABLE_OPPORTUNITIES.md) — actionable and
+  unresolved review classifications.

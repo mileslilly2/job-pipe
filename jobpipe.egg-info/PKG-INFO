@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: jobpipe
-Version: 0.6.1
+Version: 0.6.3
 Summary: Local-first CLI for repetitive job application preparation.
 Requires-Python: >=3.11
 Description-Content-Type: text/markdown
@@ -14,6 +14,8 @@ Requires-Dist: typer>=0.12
 Requires-Dist: uvicorn>=0.30
 Provides-Extra: agent
 Requires-Dist: mcp<3,>=2.3; extra == "agent"
+Provides-Extra: browser
+Requires-Dist: playwright<2,>=1.50; extra == "browser"
 Provides-Extra: inbox
 Requires-Dist: google-api-python-client>=2.0; extra == "inbox"
 Requires-Dist: google-auth-oauthlib>=1.2; extra == "inbox"
@@ -26,7 +28,13 @@ Requires-Dist: google-auth-oauthlib>=1.2; extra == "dev"
 
 # Job Pipe
 
+Current release: **0.6.3**. It adds the independent Neon Crawler document
+intelligence recipient, append-only observations, opportunity review queues,
+and bounded read-only posting verification. See the [intelligence sidecar guide](docs/INTELLIGENCE_SIDECAR.md).
+
 Job Pipe is a local-first CLI and dashboard for repetitive job application prep. It keeps job data, fit scoring, tailored notes, and application status in a local workspace so you can review roles quickly without handing the workflow to a hosted service.
+
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the authoritative description of implemented architecture, permissions/approval boundaries, recovery, and proposed (not implemented) integration boundaries.
 
 ## What Problem It Solves
 
@@ -94,6 +102,38 @@ jobpipe feedback-report
 jobpipe export
 ```
 
+External acquisition bundles can be validated and imported without running
+Neon Crawler:
+
+```fish
+jobpipe external-acquisition validate /path/to/export --json
+jobpipe external-acquisition import /path/to/export --json
+jobpipe external-acquisition stats --json
+```
+
+Structured records and the separate intelligence sidecar use independent
+recipient operations. Import acquisition, then structured records, integrate
+employment discoveries, and only then import intelligence:
+
+```fish
+jobpipe structured-employment validate /path/to/structured-slice
+jobpipe structured-employment import /path/to/structured-slice
+jobpipe structured-employment integrate
+jobpipe intelligence validate /path/to/intelligence-slice
+jobpipe intelligence import /path/to/intelligence-slice
+jobpipe intelligence inspect --limit 100
+jobpipe intelligence opportunities --limit 100
+```
+
+One explicitly requested availability check is bounded to an 8-second request,
+three same-origin redirects, and a 1 MiB response. It does not authenticate,
+submit, or send outreach. The explicit `destination-review` operation records a
+human's decision about a candidate route; import never marks a route verified.
+See [sidecar semantics](docs/INTELLIGENCE_SIDECAR.md) and
+[opportunity verification](docs/OPPORTUNITY_VERIFICATION.md). The authentic
+v0.4.0 replay, practical yield, live-check results, and performance measurements
+are recorded in [v0.6.3 verification](docs/VERIFICATION_V0.6.3.md).
+
 ## Main CLI Workflows
 
 ### 1. Set up the workspace
@@ -120,6 +160,8 @@ jobpipe export
 - `jobpipe save <job-id>` marks a job as worth keeping.
 - `jobpipe package <job-id>` writes `job.md`, `fit.md`, `resume-tailored.md`, `cover-note.md`, and `apply.md` into the job-specific bundle directory.
 - `jobpipe apply-flow <job-id>` opens the apply URL, shows the generated files, and asks for manual confirmation before marking the job applied.
+- `jobpipe application-execution --help` shows the supervised Greenhouse workflow, which keeps submission behind a separate, snapshot-bound human approval.
+- Install `pip install -e ".[browser]"` and `playwright install chromium` to use browser execution. See [docs/APPLICATION_EXECUTION.md](docs/APPLICATION_EXECUTION.md) for supported forms and the synthetic acceptance flow.
 
 ### 5. Track outcomes
 
@@ -188,19 +230,32 @@ Useful focused checks:
 - Grow the knowledge graph and role packs for additional job families.
 - Keep adding regression tests around ingest, packaging, and dashboard filters as the workspace evolves.
 
-## Agent interface (v0.3.2)
+## Agent interface and MCP
 
-Job-Pipe exposes twenty-seven typed MCP tools for controlled source refresh and trials,
-canonical search and scoring, evidence-based eligibility, tracking, saving, and
-application preparation. Read-only is the default. Network trials require
-`--enable-source-trials`, ingestion requires `--enable-ingest`, and saving/package
-preparation requires `--enable-local-writes`. MCP preparation requires confirmed
-eligibility; no application is submitted externally.
+Job-Pipe exposes 69 named local MCP tools over stdio (59 visible with default
+permissions): 32 core tools for controlled
+source refresh, verification and trials, canonical search and scoring,
+evidence-based eligibility, discovery index/inbox, tracking, saving, and package
+preparation; 8 persistent shortlist-first workflow operations; 9 supervised
+Greenhouse execution operations; 7 external acquisition operations; 6 structured
+employment operations; and 7 intelligence operations, including an independent
+opportunity review queue. Read-only is the default. Tool visibility and
+calls depend on independent startup flags: `--enable-source-trials` for network
+trials, `--enable-ingest` for ingestion, `--enable-local-writes` for saving and
+package preparation, separate inbox/verification/promotion flags, and separate
+execution and submission flags. Initial MCP preparation requires confirmed
+eligibility (explicit draft mode can prepare needs-review jobs as blocked drafts).
+No MCP tool can manufacture approval; submission is Greenhouse-only, requires a
+separate permission, and still requires a local CLI human approval grant.
 
 See [the agent interface guide](docs/AGENT_INTERFACE.md) for installation,
 Codex/Antigravity setup, permissions, schemas, and protocol validation.
 
 ## Discovery index and employment inbox
+
+Direct Greenhouse and Lever discovery links can be checked with the bounded
+`jobpipe discovery verify` commands. Verification evidence and limitations are
+documented in the [Discovery index guide](docs/DISCOVERY_INDEX.md).
 
 Job-Pipe can search a local SQLite FTS5 index of accepted and rejected ATS
 discoveries, with source observations and conservative deduplication. An
@@ -209,3 +264,23 @@ application events without changing application statuses. Promotion to the
 canonical pipeline requires an identified ATS posting. See
 [Discovery index](docs/DISCOVERY_INDEX.md), [Inbox ingestion](docs/INBOX_INGESTION.md),
 and [Agent interface](docs/AGENT_INTERFACE.md) for permissions and commands.
+
+## Email extraction review
+
+Use `jobpipe inbox extraction-audit --json` to inspect extraction quality and
+`jobpipe inbox reprocess --dry-run --limit 50 --json` to preview bounded
+corrections. See [inbox ingestion](docs/INBOX_INGESTION.md) for backup, Gmail
+refetch, privacy, and recovery details before applying corrections.
+
+## Agent-native workflows
+
+Job-Pipe provides persistent, agent-independent shortlist-first search, selection, application preparation and review through MCP and `jobpipe workflow`. See the [agent workflow integration guide](docs/agent-workflows.md) for permissions, resumption, trusted local submission approval, limits and a synthetic Chromium demonstration.
+
+## Next application batch
+
+`jobpipe shortlist --view next` ranks the discovery index with current preferences
+and the canonical scorer. Use `review`, `followups`, or `all` for uncertainty,
+prior applications, and retained leads. Manual application links rank independently
+of browser support. See the [architecture overview](docs/ARCHITECTURE.md) and
+[discovery index guide](docs/DISCOVERY_INDEX.md) for ranking, refresh, and
+verification boundaries.

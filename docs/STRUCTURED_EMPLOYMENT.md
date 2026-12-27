@@ -1,4 +1,4 @@
-# Structured employment integration
+# Structured employment integration (v0.6.2 contract; v0.6.3 recipient)
 
 Job-Pipe reads Neon Crawler `neon-structured-records` v1 bundles offline. It
 uses checked-in copies of the producer's envelope, employment and funding v1
@@ -85,3 +85,19 @@ review separately from the extracted schema status and availability. Identical
 reviews replay without a new row; they never certify that a posting is open.
 See [verification](VERIFICATION_V0.6.2.md) for measured campaign results,
 regression checks and practical limitations.
+
+## Intelligence sidecar sequencing
+
+The structured v1 contract remains unchanged. Import acquisition first, import
+the structured attempt and record streams next, then import the independent
+intelligence v1 sidecar. Sidecar observations join by exact `record_id` and
+must match all acquisition provenance fields. Each recipient has a separate
+cursor and replay receipt. See [intelligence sidecar recipient](INTELLIGENCE_SIDECAR.md)
+for its transaction, current projection, destination review, and commands.
+
+The v0.4 producer campaign is retained locally under
+`.jobpipe/integration-evidence/neon-crawler-v0.4.0/`; its bundle checksums and
+producer report remain available for reproduction. No crawler database or
+recipient database is included. Existing initialized databases need a local
+`jobpipe init` after backup to install the additive v0.6.3 tables. MCP never
+migrates automatically.

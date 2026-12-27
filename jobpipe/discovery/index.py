@@ -31,7 +31,24 @@ def _manual_external_id(data: dict[str, Any]) -> str:
 
 
 def insert_job(data: dict[str, Any], review_status: str | None = None, *, connection: sqlite3.Connection | None = None) -> int:
-    """Synchronize one canonical job and its discovery observation atomically."""
+    """Synchronize one canonical job, tracker row, and discovery observation.
+
+    Args:
+        data: Canonical posting fields and optional source/destination evidence.
+            ``application_url_unknown`` suppresses the legacy source-URL fallback;
+            an empty candidate destination then preserves any matched job's route.
+        review_status: Optional initial review state; existing lifecycle state wins
+            during an exact or conflict-free identity reuse.
+        connection: Optional caller-owned transaction connection.
+    Returns:
+        Stable canonical job ID, reusing a unique exact identity when available.
+
+    Walkthrough:
+        1. Preserve explicit route unknowns instead of copying a posting URL into
+           the application destination field.
+        2. Resolve exact or existing conflict-free identity before persistence.
+        3. Write the canonical job and its discovery observation together.
+    """
     timestamp = now_iso()
     provider = str(data.get("provider") or "manual")
     external_id = str(data.get("external_id") or data.get("source_url") or _manual_external_id(data))
@@ -39,7 +56,10 @@ def insert_job(data: dict[str, Any], review_status: str | None = None, *, connec
     remote = data.get("remote")
     if remote is None:
         remote = str(data.get("remote_type") or "").lower() == "remote"
-    apply_url = str(data.get("apply_url") or data.get("source_url") or "")
+    # 1. A review URL is not an application route when extraction marked it unknown.
+    apply_url = str(data.get("apply_url") or (
+        "" if data.get("application_url_unknown", data.get("application_destination_unknown"))
+        else data.get("source_url") or ""))
     status = review_status or data.get("status") or ("saved" if provider == "manual" else "new")
     payload = {
         "provider": provider,

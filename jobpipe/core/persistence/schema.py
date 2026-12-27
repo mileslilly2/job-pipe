@@ -142,3 +142,47 @@ CREATE INDEX IF NOT EXISTS idx_structured_record_source ON structured_records(
 );
 CREATE INDEX IF NOT EXISTS idx_structured_record_extraction ON structured_records(crawl_id,extraction_id);
 """
+
+# v0.6.3 intelligence rows are append-only and keyed by producer identities;
+# cursor positions are exclusive checkpoints, while byte counts elsewhere use
+# raw bytes. Foreign keys bind observations to the existing structured stream.
+INTELLIGENCE_SCHEMA = """
+CREATE TABLE IF NOT EXISTS intelligence_imports (
+ id INTEGER PRIMARY KEY, bundle_sha256 TEXT NOT NULL UNIQUE, crawl_id TEXT NOT NULL,
+ imported_at TEXT NOT NULL, manifest_json TEXT NOT NULL, observation_count INTEGER NOT NULL,
+ cursor_after INTEGER NOT NULL, cursor_next_after INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS intelligence_cursors (
+ crawl_id TEXT PRIMARY KEY, next_after INTEGER NOT NULL CHECK(next_after >= 0), updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS intelligence_observations (
+ crawl_id TEXT NOT NULL, id TEXT NOT NULL, record_id TEXT NOT NULL,
+ observed_at TEXT NOT NULL, source_document_id TEXT NOT NULL,
+ analyzer_id TEXT NOT NULL, analyzer_version TEXT NOT NULL,
+ record_json TEXT NOT NULL,
+ PRIMARY KEY(crawl_id,id),
+ FOREIGN KEY(crawl_id,record_id) REFERENCES structured_records(crawl_id,id)
+);
+CREATE INDEX IF NOT EXISTS idx_intelligence_record_current
+ ON intelligence_observations(crawl_id,record_id,observed_at DESC,id DESC);
+CREATE TABLE IF NOT EXISTS independent_verification_attempts (
+ id INTEGER PRIMARY KEY, crawl_id TEXT NOT NULL, record_id TEXT NOT NULL,
+ attempted_at TEXT NOT NULL, verified_at TEXT, source_url TEXT NOT NULL,
+ status TEXT NOT NULL CHECK(status IN ('confirmed_open','confirmed_closed','expired','removed_or_unavailable','accessible_unknown','verification_blocked','conflicting_evidence')),
+ mechanism TEXT NOT NULL, evidence_json TEXT NOT NULL, reason TEXT,
+ response_status INTEGER, bytes_read INTEGER NOT NULL CHECK(bytes_read >= 0),
+ FOREIGN KEY(crawl_id,record_id) REFERENCES structured_records(crawl_id,id)
+);
+CREATE INDEX IF NOT EXISTS idx_independent_verification_latest
+ ON independent_verification_attempts(crawl_id,record_id,id DESC);
+CREATE TABLE IF NOT EXISTS intelligence_destination_reviews (
+ id INTEGER PRIMARY KEY, crawl_id TEXT NOT NULL, record_id TEXT NOT NULL,
+ observation_id TEXT NOT NULL, candidate_index INTEGER NOT NULL CHECK(candidate_index >= 0),
+ status TEXT NOT NULL CHECK(status IN ('verified_application_route','requires_authentication','requires_human_review','invalid','unavailable')),
+ evidence TEXT NOT NULL, reviewed_at TEXT NOT NULL,
+ FOREIGN KEY(crawl_id,observation_id) REFERENCES intelligence_observations(crawl_id,id),
+ UNIQUE(crawl_id,record_id,observation_id,candidate_index,id)
+);
+CREATE INDEX IF NOT EXISTS idx_intelligence_destination_review_latest
+ ON intelligence_destination_reviews(crawl_id,record_id,observation_id,candidate_index,id DESC);
+"""

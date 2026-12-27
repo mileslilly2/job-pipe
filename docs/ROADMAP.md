@@ -2,20 +2,32 @@
 
 | Component | Release | Status / scope |
 | --- | --- | --- |
-| Neon Crawler | 0.1.0 | Implemented producer of bounded, provenance-preserving export-v1 bundles. |
-| Job-Pipe | 0.6.1 | Implemented strict v1 validation, idempotent document staging, independent cursors, CLI/MCP inspection and local-write import. |
-| Neon Crawler | 0.2.0 | Focused discovery profiles and prioritization experiments using its scheduler interface; keep export v1 stable unless a separately versioned contract is required. |
-| Job-Pipe | 0.6.2 | Implemented structured employment staging and discovery observations; current availability and practical yield remain unverified. |
-| Neon Crawler | 0.3.0 | Implemented structured employment and funding extraction and versioned exports. |
-| Job-Pipe | 0.6.3 | Proposed advanced cross-channel employer identity resolution and semantic deduplication. |
+| Neon Crawler | 0.1.0 | Bounded provenance-preserving acquisition export v1. |
+| Job-Pipe | 0.6.1 | Independent acquisition staging, immutable records, and stream cursors. |
+| Neon Crawler | 0.3.0 | Structured employment and funding extraction with versioned exports. |
+| Job-Pipe | 0.6.2 | Structured record staging and discovery indexing; availability and practical yield remained unverified. |
+| Neon Crawler | 0.4.0 | Offline append-only document intelligence sidecar, destination alternatives, temporal/geographic evidence, and diagnostics. |
+| Job-Pipe | 0.6.3 | Sidecar recipient, deterministic current projections, bounded independent posting checks, destination review, and opportunity review queues. |
+| Neon Crawler | 0.5.0 | Proposed improvements to state-level geography evidence, deadline completeness, destination semantics, and recipient acceptance fixtures. |
+| Job-Pipe | 0.6.4 | Proposed broader authoritative independent-source verification and reviewed application preparation. |
 
-The established producer-recipient edge includes acquisition export v1 to
-Job-Pipe staging. Structured export integration has passed the offline campaign replay and regression suite. Job-Pipe does not require an installed or running
-producer. Neon Crawler remains unchanged by this release. Follow-on producer
-work should retain v1 compatibility for additive package releases; incompatible
-schema changes require an explicit recipient version and a producer fixture.
+The producer and recipient remain separate local systems. Job-Pipe consumes
+versioned exports offline and does not require Neon Crawler at runtime. The
+acquisition, structured, and intelligence streams have independent cursors and
+receipts. Intelligence import requires both of its staged producer dependencies
+to resolve exactly.
 
-Deferred from Job-Pipe 0.6.1: classification, extraction, opportunity validation,
-focused crawling, more ATS adapters, ranking changes, and browser rendering.
+v0.6.3 does not add a crawler, scoring model, embedding service, or remote
+backend. Exact posting identities continue to reuse existing discovery entries;
+potential duplicates remain review evidence. A verified actionable opportunity
+requires fresh explicit open evidence, explicit West Virginia-compatible
+geography, and a human-reviewed supported application destination. The v0.4
+campaign does not meet that bar.
 
-Neon Crawler 0.4.0 should improve application destination extraction with explicit evidence, posting-page mismatch detection, geographic restrictions and current availability signals, while retaining v1 compatibility or documenting a new contract.
+Neon Crawler v0.5.0 should use v0.6.3 yield findings to improve geographic
+precision for US remote roles, deadline capture, and application-route quality.
+It should preserve append-only observation identities and provide public
+producer fixtures for each contract change. Job-Pipe v0.6.4 can then broaden
+provider-independent authoritative checks and let a human-reviewed independent
+discovery enter the existing preparation path without changing submission
+approval boundaries.

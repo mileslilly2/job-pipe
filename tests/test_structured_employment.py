@@ -412,6 +412,21 @@ def test_observed_contact_does_not_convert_posting_url_into_application_url():
     assert best_application_url({"source_url": facts["source_url"]}) == facts["source_url"]
 
 
+def test_unknown_independent_destination_preserves_existing_application_url(initialized_workspace):
+    """Explicit unknown routes do not replace a matched canonical application destination."""
+    from jobpipe.discovery.index import insert_job
+    with connect() as conn:
+        existing = insert_job({"provider": "manual", "external_id": "existing-role",
+            "source_url": "https://example.org/jobs/123", "apply_url": "https://apply.example.org/role/123",
+            "title": "Engineer", "company": "Example", "status": "saved"}, connection=conn)
+        imported = insert_job({"provider": "manual", "external_id": "neon:campaign:record",
+            "source_url": "https://example.org/jobs/123", "apply_url": "",
+            "application_url_unknown": True, "title": "Engineer", "company": "Example",
+            "status": "saved"}, connection=conn)
+        assert imported == existing
+        assert conn.execute("SELECT apply_url FROM jobs WHERE id=?", (existing,)).fetchone()[0] == "https://apply.example.org/role/123"
+
+
 def test_shortlist_uses_review_url_without_inventing_application_url(initialized_workspace):
     """A posting-only observation can enter manual review without becoming an application."""
     from jobpipe.discovery.index import add_observation, search

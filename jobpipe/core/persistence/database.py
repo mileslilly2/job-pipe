@@ -4,7 +4,7 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 
-from jobpipe.core.persistence.schema import APPLICATION_EXECUTION_SCHEMA, EXTERNAL_ACQUISITION_SCHEMA, SCHEMA, STRUCTURED_EMPLOYMENT_SCHEMA, WORKFLOW_SCHEMA
+from jobpipe.core.persistence.schema import APPLICATION_EXECUTION_SCHEMA, EXTERNAL_ACQUISITION_SCHEMA, INTELLIGENCE_SCHEMA, SCHEMA, STRUCTURED_EMPLOYMENT_SCHEMA, WORKFLOW_SCHEMA
 from jobpipe.core.utils import db_path, ensure_dir
 
 def connect(path: Path | None = None, *, mode: str = "rwc") -> sqlite3.Connection:
@@ -32,12 +32,13 @@ def connect(path: Path | None = None, *, mode: str = "rwc") -> sqlite3.Connectio
 def initialize_schema(conn: sqlite3.Connection) -> None:
     """Install additive schema and migrations in one caller-owned transaction.
 
-    The external acquisition and structured staging tables are installed alongside
-    existing persistence schema; these additions do not backfill or rewrite
-    discovery/application records.
+    Acquisition, structured employment, and intelligence receipt/history tables
+    are installed alongside existing persistence schema. These tables do not
+    backfill or rewrite existing discovery/application records; older additive
+    column migrations still run in their established order.
     """
     # 1. Install all tables under the existing immediate migration transaction.
-    conn.executescript("BEGIN IMMEDIATE;\n" + SCHEMA + APPLICATION_EXECUTION_SCHEMA + WORKFLOW_SCHEMA + EXTERNAL_ACQUISITION_SCHEMA + STRUCTURED_EMPLOYMENT_SCHEMA)
+    conn.executescript("BEGIN IMMEDIATE;\n" + SCHEMA + APPLICATION_EXECUTION_SCHEMA + WORKFLOW_SCHEMA + EXTERNAL_ACQUISITION_SCHEMA + STRUCTURED_EMPLOYMENT_SCHEMA + INTELLIGENCE_SCHEMA)
     # 2. Backfill old columns before indexes rely on their values.
     _migrate_jobs(conn)
     _migrate_job_analysis(conn)

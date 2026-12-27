@@ -17,6 +17,12 @@ LOG = logging.getLogger(__name__)
 
 @dataclass(frozen=True)
 class CapabilityPolicy:
+    """Independent startup grants for MCP reads, local writes, and network checks.
+
+    Each flag authorizes only its named operation family. A profile read does
+    not imply a write, and discovery verification does not imply submission.
+    """
+
     enable_local_writes: bool = False
     enable_source_trials: bool = False
     enable_ingest: bool = False
@@ -30,6 +36,14 @@ class CapabilityPolicy:
     enable_application_submission: bool = False
 
     def require(self, capability: str | None) -> None:
+        """Raise a service error unless one explicit startup flag grants access.
+
+        Args:
+            capability: Internal registry capability name, or ``None`` for a
+                read that requires no opt-in grant.
+        Raises:
+            ServiceError: When a named capability is disabled.
+        """
         allowed = {"save": self.enable_local_writes, "prepare": self.enable_local_writes,
                    "trial_sources": self.enable_source_trials, "ingest_sources": self.enable_ingest,
                    "read_applicant_profile": self.enable_applicant_profile_read,
@@ -57,7 +71,29 @@ def create_server(*, enable_local_writes: bool = False, enable_source_trials: bo
                   enable_inbox_sync: bool = False, enable_discovery_promotion: bool = False,
                   enable_discovery_verification: bool = False, enable_application_execution: bool = False,
                   enable_application_submission: bool = False) -> Any:
-    """Construct an offline server without opening or initializing a database."""
+    """Construct the fixed local MCP registry without opening a database.
+
+    Args:
+        enable_local_writes: Grants only explicitly registered local state writes.
+        enable_source_trials: Grants bounded source trial requests.
+        enable_ingest: Grants configured acquisition and ingestion operations.
+        enable_applicant_profile_read: Allows tools that return profile-based fit
+            and eligibility evidence.
+        enable_applicant_fact_proposals: Allows unverified fact proposals.
+        enable_inbox_read: Allows private inbox reads.
+        enable_inbox_sync: Allows bounded inbox synchronization.
+        enable_discovery_promotion: Allows existing canonical discovery promotion.
+        enable_discovery_verification: Allows the registered read-only posting checks.
+        enable_application_execution: Allows supervised execution operations.
+        enable_application_submission: Allows the separately gated submission path.
+    Returns:
+        A vendor-independent stdio MCP server. Startup and tool discovery are offline.
+
+    Walkthrough:
+        1. Load shared domain services and strict request/response models.
+        2. Register fixed tool names with independent capabilities and schemas.
+        3. Validate each call, enforce grants, then dispatch to the shared service.
+    """
     from mcp.server import Server
     from mcp.types import CallToolResult, ListToolsResult, TextContent, Tool, ToolAnnotations
     from pydantic import ValidationError
@@ -75,6 +111,9 @@ def create_server(*, enable_local_writes: bool = False, enable_source_trials: bo
     import jobpipe.discovery.external_acquisition_models as acquisition_models
     import jobpipe.discovery.external_acquisition as acquisition
     import jobpipe.discovery.structured_employment as structured
+    import jobpipe.discovery.intelligence as intelligence
+    import jobpipe.discovery.independent_verification as independent_verification
+    import jobpipe.discovery.opportunities as opportunities
 
     policy = CapabilityPolicy(enable_local_writes=enable_local_writes, enable_source_trials=enable_source_trials,
                               enable_ingest=enable_ingest, enable_applicant_profile_read=enable_applicant_profile_read,
@@ -133,6 +172,13 @@ def create_server(*, enable_local_writes: bool = False, enable_source_trials: bo
         "validate_structured_employment": (acquisition_models.AcquisitionImportRequest, acquisition_models.AcquisitionOutput, None, "Validate one structured bundle in the fixed local acquisition inbox without writes."),
         "import_structured_employment": (acquisition_models.AcquisitionImportRequest, acquisition_models.AcquisitionOutput, "save", "Import a structured bundle from the fixed local acquisition inbox; requires local writes."),
         "integrate_structured_employment": (acquisition_models.AcquisitionEmptyRequest, acquisition_models.AcquisitionOutput, "save", "Resolve staged employment and index observations; requires local writes."),
+        "validate_intelligence_sidecar": (acquisition_models.IntelligenceImportRequest, acquisition_models.AcquisitionOutput, None, "Validate one Neon Crawler intelligence sidecar in .jobpipe/intelligence/inbox without database writes."),
+        "import_intelligence_sidecar": (acquisition_models.IntelligenceImportRequest, acquisition_models.AcquisitionOutput, "save", "Import a sidecar after acquisition and structured dependencies are staged; requires --enable-local-writes."),
+        "inspect_intelligence": (acquisition_models.IntelligenceInspectionRequest, acquisition_models.AcquisitionOutput, None, "Read bounded append-only intelligence history, current projections, independent cursor, and import receipts."),
+        "review_independent_opportunities": (acquisition_models.OpportunityReviewRequest, acquisition_models.AcquisitionOutput, "read_applicant_profile", "Read current imported employment evidence, applicant assessment, unresolved availability/geography/destination states, duplicate candidates, and source-host yield; requires applicant-profile read permission and changes no state."),
+        "verify_independent_opportunity": (acquisition_models.IntelligenceRecordRequest, acquisition_models.AcquisitionOutput, "verify_discovery", "Perform one bounded read-only HTTP availability check for an imported employment posting; requires --enable-discovery-verification and records outcome evidence."),
+        "review_application_destination": (acquisition_models.DestinationReviewRequest, acquisition_models.AcquisitionOutput, "save", "Record a human-reviewed application destination classification without contacting the destination; requires --enable-local-writes."),
+        "prepare_independent_opportunity": (acquisition_models.IntelligenceRecordRequest, acquisition_models.AcquisitionOutput, "prepare", "Explicitly promote one integrated independent discovery to an existing saved-job preparation record; requires --enable-local-writes and applicant-profile read; never submits."),
         "get_external_acquisition_stats": (acquisition_models.AcquisitionEmptyRequest, acquisition_models.AcquisitionOutput, None, "Read counts and retained byte totals for externally acquired documents. These records do not change canonical jobs."),
         "get_external_acquisition_history": (acquisition_models.AcquisitionHistoryRequest, acquisition_models.AcquisitionOutput, None, "Read bounded history of validated Neon Crawler export imports."),
         "get_external_acquisition_cursors": (acquisition_models.AcquisitionCursorRequest, acquisition_models.AcquisitionOutput, None, "Read independent external export stream cursor checkpoints."),
@@ -186,11 +232,13 @@ def create_server(*, enable_local_writes: bool = False, enable_source_trials: bo
                 policy.require("read_applicant_profile")
             if params.name.startswith("application_execution_"):
                 policy.require("read_applicant_profile")
+            if params.name == "prepare_independent_opportunity":
+                policy.require("read_applicant_profile")
             # JSON-mode strict validation accepts ISO dates but rejects coercive strings/booleans.
             arguments = input_type.model_validate_json(json.dumps(params.arguments or {}))
             if params.name == "search_discovery_index" and arguments.include_eligibility:
                 policy.require("read_applicant_profile")
-            if params.name not in {"get_active_goal", "trial_source", "validate_structured_employment"}:
+            if params.name not in {"get_active_goal", "trial_source", "validate_structured_employment", "validate_intelligence_sidecar"}:
                 services.validate_database()
             redact_verification = False
             if params.name in {"verify_discovered_job", "get_verification_status", "get_verification_evidence"}:
@@ -233,7 +281,7 @@ def create_server(*, enable_local_writes: bool = False, enable_source_trials: bo
                     policy.require("save")
             try:
                 kwargs = arguments.model_dump()
-                if params.name in {"import_external_acquisition_bundle", "import_structured_employment", "validate_structured_employment"}:
+                if params.name in {"import_external_acquisition_bundle", "import_structured_employment", "validate_structured_employment", "validate_intelligence_sidecar", "import_intelligence_sidecar"}:
                     # The strict MCP field selects a basename; the service resolves only the fixed inbox.
                     kwargs = {"name": kwargs["bundle_name"]}
                 if params.name == "verify_discovered_job":
@@ -258,6 +306,13 @@ def create_server(*, enable_local_writes: bool = False, enable_source_trials: bo
                     "validate_structured_employment": structured.validate_inbox_bundle,
                     "import_structured_employment": structured.import_inbox_bundle,
                     "integrate_structured_employment": structured.integrate,
+                    "validate_intelligence_sidecar": intelligence.validate_inbox_bundle,
+                    "import_intelligence_sidecar": intelligence.import_inbox_bundle,
+                    "inspect_intelligence": intelligence.inspect,
+                    "review_independent_opportunities": opportunities.review_queue,
+                    "verify_independent_opportunity": independent_verification.verify_record,
+                    "review_application_destination": intelligence.review_destination,
+                    "prepare_independent_opportunity": opportunities.prepare_independent,
                     "get_external_acquisition_stats": acquisition.statistics,
                     "get_external_acquisition_history": acquisition.history,
                     "get_external_acquisition_cursors": acquisition.cursors,
