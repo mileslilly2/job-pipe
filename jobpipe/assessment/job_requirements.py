@@ -387,7 +387,8 @@ def _build_concerns(job: Any, text: str, responsibilities: list[str], seniority:
         concerns.append(f'Seniority concern: {seniority}')
     if not responsibilities:
         concerns.append('Responsibilities are not explicit.')
-    if not getattr(job, 'company', ''):
+    company = job.get('company') if isinstance(job, dict) else getattr(job, 'company', '')
+    if not company:
         concerns.append('Company name is missing.')
     risk_score, flags = score_risk(job if not isinstance(job, dict) else SimpleNamespace(**{"source_url": None, **job}), None)
     if flags:

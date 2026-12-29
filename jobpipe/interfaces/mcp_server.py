@@ -175,10 +175,15 @@ def create_server(*, enable_local_writes: bool = False, enable_source_trials: bo
         "validate_intelligence_sidecar": (acquisition_models.IntelligenceImportRequest, acquisition_models.AcquisitionOutput, None, "Validate one Neon Crawler intelligence sidecar in .jobpipe/intelligence/inbox without database writes."),
         "import_intelligence_sidecar": (acquisition_models.IntelligenceImportRequest, acquisition_models.AcquisitionOutput, "save", "Import a sidecar after acquisition and structured dependencies are staged; requires --enable-local-writes."),
         "inspect_intelligence": (acquisition_models.IntelligenceInspectionRequest, acquisition_models.AcquisitionOutput, None, "Read bounded append-only intelligence history, current projections, independent cursor, and import receipts."),
-        "review_independent_opportunities": (acquisition_models.OpportunityReviewRequest, acquisition_models.AcquisitionOutput, "read_applicant_profile", "Read current imported employment evidence, applicant assessment, unresolved availability/geography/destination states, duplicate candidates, and source-host yield; requires applicant-profile read permission and changes no state."),
-        "verify_independent_opportunity": (acquisition_models.IntelligenceRecordRequest, acquisition_models.AcquisitionOutput, "verify_discovery", "Perform one bounded read-only HTTP availability check for an imported employment posting; requires --enable-discovery-verification and records outcome evidence."),
+        "review_independent_opportunities": (acquisition_models.OpportunityReviewRequest, acquisition_models.AcquisitionOutput, "read_applicant_profile", "Read and filter the current imported employment opportunity queue with independent relevance, hard eligibility, competitive fit, availability, destination readiness, completeness, duplicate, provenance and source-host dimensions; requires applicant-profile read and changes no state."),
+        "list_opportunities": (acquisition_models.OpportunityReviewRequest, acquisition_models.AcquisitionOutput, "read_applicant_profile", "Alias for the ranked opportunity queue with independent evidence dimensions and explicit filters; requires applicant-profile read and changes no state."),
+        "get_independent_opportunity": (acquisition_models.IntelligenceRecordRequest, acquisition_models.AcquisitionOutput, "read_applicant_profile", "Inspect one opportunity's dimensions, structured field provenance, intelligence history, verification history, destination reviews, duplicate evidence and existing package status; requires applicant-profile read."),
+        "verify_independent_opportunity": (acquisition_models.IntelligenceRecordRequest, acquisition_models.AcquisitionOutput, "verify_discovery", "Perform one bounded read-only robots-respecting HTTP availability check for an imported employment posting; requires --enable-discovery-verification and records outcome evidence."),
+        "verify_independent_opportunities": (acquisition_models.OpportunityBatchVerifyRequest, acquisition_models.AcquisitionOutput, "verify_discovery", "Verify a bounded batch of promising opportunities or explicit targets with configurable request/concurrency/runtime/transfer limits; live requests require explicit authorization and --enable-discovery-verification."),
         "review_application_destination": (acquisition_models.DestinationReviewRequest, acquisition_models.AcquisitionOutput, "save", "Record a human-reviewed application destination classification without contacting the destination; requires --enable-local-writes."),
-        "prepare_independent_opportunity": (acquisition_models.IntelligenceRecordRequest, acquisition_models.AcquisitionOutput, "prepare", "Explicitly promote one integrated independent discovery to an existing saved-job preparation record; requires --enable-local-writes and applicant-profile read; never submits."),
+        "prepare_independent_opportunity": (acquisition_models.IntelligenceRecordRequest, acquisition_models.AcquisitionOutput, "prepare", "Explicitly prepare one reviewed independent opportunity through the existing saved-job and deterministic local bundle workflow; requires --enable-local-writes and applicant-profile read; never submits."),
+        "prepare_independent_opportunities": (acquisition_models.OpportunityBatchPrepareRequest, acquisition_models.AcquisitionOutput, "prepare", "Prepare a bounded batch of explicitly approved opportunities idempotently using existing packages; requires --enable-local-writes and applicant-profile read; never submits."),
+        "list_prepared_opportunities": (acquisition_models.PreparedOpportunityRequest, acquisition_models.AcquisitionOutput, "read_applicant_profile", "Review generated application packages, readiness, blockers and unresolved questions for imported opportunities; requires applicant-profile read."),
         "get_external_acquisition_stats": (acquisition_models.AcquisitionEmptyRequest, acquisition_models.AcquisitionOutput, None, "Read counts and retained byte totals for externally acquired documents. These records do not change canonical jobs."),
         "get_external_acquisition_history": (acquisition_models.AcquisitionHistoryRequest, acquisition_models.AcquisitionOutput, None, "Read bounded history of validated Neon Crawler export imports."),
         "get_external_acquisition_cursors": (acquisition_models.AcquisitionCursorRequest, acquisition_models.AcquisitionOutput, None, "Read independent external export stream cursor checkpoints."),
@@ -232,7 +237,7 @@ def create_server(*, enable_local_writes: bool = False, enable_source_trials: bo
                 policy.require("read_applicant_profile")
             if params.name.startswith("application_execution_"):
                 policy.require("read_applicant_profile")
-            if params.name == "prepare_independent_opportunity":
+            if params.name in {"prepare_independent_opportunity", "prepare_independent_opportunities"}:
                 policy.require("read_applicant_profile")
             # JSON-mode strict validation accepts ISO dates but rejects coercive strings/booleans.
             arguments = input_type.model_validate_json(json.dumps(params.arguments or {}))
@@ -284,6 +289,15 @@ def create_server(*, enable_local_writes: bool = False, enable_source_trials: bo
                 if params.name in {"import_external_acquisition_bundle", "import_structured_employment", "validate_structured_employment", "validate_intelligence_sidecar", "import_intelligence_sidecar"}:
                     # The strict MCP field selects a basename; the service resolves only the fixed inbox.
                     kwargs = {"name": kwargs["bundle_name"]}
+                if params.name == "verify_independent_opportunities":
+                    authorize = bool(arguments.authorize_public_checks or arguments.authorize_network or arguments.authorize)
+                    kwargs.pop("authorize_network", None)
+                    kwargs.pop("authorize", None)
+                    kwargs["authorize_public_checks"] = authorize
+                    if kwargs.get("targets") is not None:
+                        kwargs["targets"] = [dict(item) for item in kwargs["targets"]]
+                if params.name == "prepare_independent_opportunities":
+                    kwargs["targets"] = [dict(item) for item in kwargs["targets"]]
                 if params.name == "verify_discovered_job":
                     account = services.db.fetch_one("SELECT account_ref FROM inbox_account WHERE id=1") if policy.enable_inbox_read else None
                     kwargs["include_private"] = bool(account and account[0])
@@ -310,9 +324,14 @@ def create_server(*, enable_local_writes: bool = False, enable_source_trials: bo
                     "import_intelligence_sidecar": intelligence.import_inbox_bundle,
                     "inspect_intelligence": intelligence.inspect,
                     "review_independent_opportunities": opportunities.review_queue,
+                    "list_opportunities": opportunities.review_queue,
+                    "get_independent_opportunity": opportunities.opportunity_detail,
                     "verify_independent_opportunity": independent_verification.verify_record,
+                    "verify_independent_opportunities": independent_verification.verify_batch,
                     "review_application_destination": intelligence.review_destination,
-                    "prepare_independent_opportunity": opportunities.prepare_independent,
+                    "prepare_independent_opportunity": opportunities.prepare_opportunity,
+                    "prepare_independent_opportunities": opportunities.prepare_batch,
+                    "list_prepared_opportunities": opportunities.list_packages,
                     "get_external_acquisition_stats": acquisition.statistics,
                     "get_external_acquisition_history": acquisition.history,
                     "get_external_acquisition_cursors": acquisition.cursors,
@@ -343,6 +362,10 @@ def create_server(*, enable_local_writes: bool = False, enable_source_trials: bo
                     kwargs["include_eligibility"] = policy.enable_applicant_profile_read
                 if params.name in workflow_specs or params.name in {
                     "trial_source", "sync_job_inbox", "verify_discovered_job", "search_discovery_index", "get_discovery_status",
+                    "review_independent_opportunities", "list_opportunities", "get_independent_opportunity",
+                    "verify_independent_opportunity", "verify_independent_opportunities",
+                    "prepare_independent_opportunity", "prepare_independent_opportunities",
+                    "list_prepared_opportunities",
                 } or params.name.startswith("application_execution_"):
                     value = await asyncio.to_thread(operation, **kwargs)
                 else:

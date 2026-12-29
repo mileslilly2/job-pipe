@@ -5,6 +5,7 @@ Canonical code imports persistence, job services, and initialization directly.
 
 from jobpipe.core.persistence.schema import SCHEMA as SCHEMA
 from jobpipe.core.persistence.schema import APPLICATION_EXECUTION_SCHEMA as APPLICATION_EXECUTION_SCHEMA
+from jobpipe.core.persistence.schema import OPPORTUNITY_ACTION_SCHEMA as OPPORTUNITY_ACTION_SCHEMA
 from jobpipe.core.persistence.database import connect as connect
 from jobpipe.core.persistence.database import initialize_schema as initialize_schema
 from jobpipe.core.persistence.database import _migrate_discovery_verifications as _migrate_discovery_verifications

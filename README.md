@@ -1,8 +1,12 @@
 # Job Pipe
 
-Current release: **0.6.3**. It adds the independent Neon Crawler document
-intelligence recipient, append-only observations, opportunity review queues,
-and bounded read-only posting verification. See the [intelligence sidecar guide](docs/INTELLIGENCE_SIDECAR.md).
+Current release: **0.6.4**. It adds independent opportunity assessment
+dimensions, occupational relevance filtering, hard-eligibility versus
+competitive-fit separation, bounded robots-aware batch verification,
+cross-channel duplicate evidence, grounded opportunity preparation, and
+orchestrator idempotency receipts. See the [intelligence sidecar guide](docs/INTELLIGENCE_SIDECAR.md),
+[opportunity verification](docs/OPPORTUNITY_VERIFICATION.md), and
+[v0.6.4 verification](docs/VERIFICATION_V0.6.4.md).
 
 Job Pipe is a local-first CLI and dashboard for repetitive job application prep. It keeps job data, fit scoring, tailored notes, and application status in a local workspace so you can review roles quickly without handing the workflow to a hosted service.
 
@@ -95,7 +99,16 @@ jobpipe intelligence validate /path/to/intelligence-slice
 jobpipe intelligence import /path/to/intelligence-slice
 jobpipe intelligence inspect --limit 100
 jobpipe intelligence opportunities --limit 100
+jobpipe opportunities list --exclude-irrelevant --min-fit 40
+jobpipe opportunities inspect CRAWL_ID RECORD_ID --json
+jobpipe opportunities verify-batch --dry-run --limit 10 --json
+jobpipe opportunities prepare CRAWL_ID RECORD_ID --json
+jobpipe opportunities prepare-batch --target CRAWL_ID:RECORD_ID --request-id batch-001 --json
+jobpipe opportunities packages --json
 ```
+
+`jobpipe init` is required once on existing v0.6.3 workspaces to install the
+additive `opportunity_action_receipts` table before using new CLI/MCP tools.
 
 One explicitly requested availability check is bounded to an 8-second request,
 three same-origin redirects, and a 1 MiB response. It does not authenticate,
@@ -104,7 +117,9 @@ human's decision about a candidate route; import never marks a route verified.
 See [sidecar semantics](docs/INTELLIGENCE_SIDECAR.md) and
 [opportunity verification](docs/OPPORTUNITY_VERIFICATION.md). The authentic
 v0.4.0 replay, practical yield, live-check results, and performance measurements
-are recorded in [v0.6.3 verification](docs/VERIFICATION_V0.6.3.md).
+are recorded in [v0.6.3 verification](docs/VERIFICATION_V0.6.3.md); the v0.5.1
+corpus funnel and v0.6.4 checks are in
+[v0.6.4 verification](docs/VERIFICATION_V0.6.4.md).
 
 ## Main CLI Workflows
 
@@ -204,14 +219,15 @@ Useful focused checks:
 
 ## Agent interface and MCP
 
-Job-Pipe exposes 69 named local MCP tools over stdio (59 visible with default
+Job-Pipe exposes 74 named local MCP tools over stdio (64 visible with default
 permissions): 32 core tools for controlled
 source refresh, verification and trials, canonical search and scoring,
 evidence-based eligibility, discovery index/inbox, tracking, saving, and package
 preparation; 8 persistent shortlist-first workflow operations; 9 supervised
 Greenhouse execution operations; 7 external acquisition operations; 6 structured
-employment operations; and 7 intelligence operations, including an independent
-opportunity review queue. Read-only is the default. Tool visibility and
+employment operations; and 12 intelligence/opportunity operations, including a
+filterable independent opportunity queue, evidence inspection, bounded batch
+verification, grounded preparation, and package readiness review. Read-only is the default. Tool visibility and
 calls depend on independent startup flags: `--enable-source-trials` for network
 trials, `--enable-ingest` for ingestion, `--enable-local-writes` for saving and
 package preparation, separate inbox/verification/promotion flags, and separate

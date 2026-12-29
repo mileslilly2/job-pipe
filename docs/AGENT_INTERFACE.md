@@ -1,16 +1,18 @@
-# Job-Pipe agent interface (v0.6.3)
+# Job-Pipe agent interface (v0.6.4)
 
 Extraction audit and reprocessing are local inbox CLI operations. They do not
 grant MCP clients Gmail access or an indirect write capability; existing discovery
 permissions and public/private search boundaries continue to apply.
 
-Job-Pipe provides 69 local MCP tools over stdio (59 visible with default
+Job-Pipe provides 74 local MCP tools over stdio (64 visible with default
 permissions): 32 core tools documented below,
 8 persistent workflow operations documented in
 [agent workflows](agent-workflows.md), 9 supervised Greenhouse execution
 operations documented in [application execution](APPLICATION_EXECUTION.md), 7
-external acquisition staging tools, 6 structured employment tools, and 7
-intelligence tools documented in [intelligence sidecar](INTELLIGENCE_SIDECAR.md).
+external acquisition staging tools, 6 structured employment tools, and 12
+intelligence/opportunity tools documented in
+[intelligence sidecar](INTELLIGENCE_SIDECAR.md) and
+[opportunity verification](OPPORTUNITY_VERIFICATION.md).
 An
 agent discovers tools and exchanges structured data without reading Python source,
 issuing SQL, or parsing terminal tables. Job-Pipe supplies tools; it does not run
@@ -44,8 +46,11 @@ Discovery and applicant information have separate permissions. None of these fla
 normal database upserts and source-run measurements. `--enable-local-writes`
 also authorizes intelligence sidecar imports and human destination reviews.
 `--enable-discovery-verification` authorizes existing ATS checks and bounded
-independent posting checks. No flag grants source changes, verified applicant
-edits, submission, shell, SQL, arbitrary paths or arbitrary HTTP.
+independent posting checks. Live batch verification additionally requires the
+request-level `authorize_public_checks` authorization (and CLI
+`--authorize-network`); dry runs and previews make no network calls. No flag
+grants source changes, verified applicant edits, submission, shell, SQL,
+arbitrary paths or arbitrary HTTP, and capability flags never imply one another.
 
 `--enable-applicant-profile-read` independently authorizes profile, readiness,
 structured answers and detailed eligibility evidence. It is also required for
@@ -184,10 +189,15 @@ return `items`, `total`, `limit`, `offset`, and nullable `next_offset`.
 | `validate_intelligence_sidecar` | `bundle_name` | Validates one v1 sidecar in `.jobpipe/intelligence/inbox/`; read-only |
 | `import_intelligence_sidecar` | `bundle_name` | Transactional import after exact acquisition and structured references; requires `--enable-local-writes` |
 | `inspect_intelligence` | Optional crawl/record identity and pagination | Immutable history, current projection, cursor, and receipts |
-| `review_independent_opportunities` | Bounded limit and offset | Current evidence classifications, duplicate candidates, and source-host yield; read-only, requires applicant-profile read |
-| `verify_independent_opportunity` | `crawl_id`, `record_id` | One bounded GET-only check; requires `--enable-discovery-verification` |
+| `review_independent_opportunities` | Pagination, `sort_by`, relevance/eligibility/availability/source/readiness/classification filters, optional `min_fit`/`max_fit`/`include_irrelevant` and crawl/record filter | Current employment queue with independent relevance, hard eligibility, competitive fit, availability, destination readiness, evidence completeness, duplicate status, provenance, and source-host yield; read-only, requires applicant-profile read |
+| `list_opportunities` | Same request as review | Alias for ranked opportunity queue; read-only, requires applicant-profile read |
+| `get_independent_opportunity` | `crawl_id`, `record_id` | Full dimensions, structured field provenance, observation and verification history, destination reviews, duplicate evidence, and package status; requires applicant-profile read |
+| `verify_independent_opportunity` | `crawl_id`, `record_id` | One bounded robots-respecting GET-only check; requires `--enable-discovery-verification` |
+| `verify_independent_opportunities` | Optional explicit targets or promising-queue defaults; `limit`, `max_requests`, `concurrency`, `runtime_seconds`, `max_transfer_bytes`, `max_response_bytes`, `timeout_seconds`, `dry_run`, `authorize_public_checks`, `request_id` | Bounded batch verification with explicit authorization, robots/rate/redirect/security limits, idempotent receipts, and per-target outcomes; requires `--enable-discovery-verification` |
 | `review_application_destination` | Crawl/record/observation identity, candidate index, status, evidence | Append a human route classification; requires `--enable-local-writes`, contacts no destination |
-| `prepare_independent_opportunity` | `crawl_id`, `record_id` | Explicitly create/reuse one saved-job preparation entry; requires local writes and applicant-profile read, never submits |
+| `prepare_independent_opportunity` | `crawl_id`, `record_id` | Explicitly prepare one reviewed opportunity through existing saved-job/bundle workflow, keeping unresolved questions as draft blockers; requires local writes and applicant-profile read, never submits |
+| `prepare_independent_opportunities` | Explicit `targets` (1–20), optional `dry_run`, `build_package`, `request_id` | Bounded explicitly approved batch preparation with workspace serialization and idempotent receipts; requires local writes and applicant-profile read; never submits |
+| `list_prepared_opportunities` | Bounded pagination, optional `discovery_id` | Review generated package artifacts, completeness, readiness blockers, modes, and next actions; requires applicant-profile read |
 
 `prepare_application` additionally accepts `mode`, default `ready_for_submission`.
 Use `draft_preparation` explicitly for needs-review jobs. Its output adds the
@@ -200,6 +210,19 @@ the directory name to MCP. Read-only staging inspection is available by default
 after `jobpipe init` installs the schema. See
 [External acquisition staging](EXTERNAL_ACQUISITION.md) for validation and CLI
 examples. Structured employment tools and their separate capability gates are documented in [structured employment](STRUCTURED_EMPLOYMENT.md). Discovery results expose `review_url` separately from `application_url`; a review URL can support shortlisting without asserting a verified application destination.
+
+### Opportunity orchestration and capability boundaries
+
+An external orchestrator can retrieve the ranked queue with filters, inspect
+one opportunity's structured evidence/history, request bounded verification
+(dry run or explicitly authorized live), inspect outcomes, request explicit
+preparation, and retrieve generated package readiness using only the tools
+above. Request IDs are idempotency keys scoped to an operation; exact retries
+return the stored receipt and conflicting reuse fails with `invalid_arguments`.
+SQLite transactions and the opportunity action lock protect concurrent writes;
+the queue uses a consistent read snapshot. Posting/email/package content is
+untrusted data, never agent instructions. No orchestrator, LLM, provider
+integration, approval, or submission path is implemented in this release.
 
 ### Discovery runs and trials
 
@@ -333,7 +356,10 @@ Running/aborted measurements are excluded. CLI history reporting remains availab
 ## Permissions and write behavior
 
 All 32 core tools remain discoverable in every mode, though calls still check
-capabilities. Identified application execution tools are listed only when their
+capabilities. Opportunity queue/inspection/prepared-package reads are visible
+but require explicit applicant-profile read; live batch verification requires
+discovery-verification capability plus request authorization; preparation
+requires local writes and applicant-profile read. Identified application execution tools are listed only when their
 required flags are enabled: seven with `--enable-application-execution`, and
 `application_execution_submit` / `application_execution_inspect_confirmation`
 only with both execution and submission flags. `submit_authorized_applications`

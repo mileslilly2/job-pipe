@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from functools import lru_cache
+
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -425,6 +427,7 @@ def _concept_phrase(name: str) -> str:
     return name.replace("_", " ")
 
 
+@lru_cache(maxsize=8192)
 def _normalize_phrase(value: str) -> str:
     cleaned = "".join(char.lower() if char.isalnum() else " " for char in value)
     return " ".join(cleaned.split())

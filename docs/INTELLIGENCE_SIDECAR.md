@@ -67,23 +67,40 @@ jobpipe intelligence inspect --crawl-id CRAWL_ID --limit 100
 jobpipe intelligence opportunities --limit 100
 jobpipe intelligence destination-review CRAWL_ID RECORD_ID OBSERVATION_ID 0 verified_application_route "Employer form is for this posting"
 jobpipe intelligence prepare CRAWL_ID RECORD_ID
+jobpipe opportunities list --exclude-irrelevant --min-fit 40
+jobpipe opportunities inspect CRAWL_ID RECORD_ID --json
+jobpipe opportunities verify-batch --dry-run --limit 10 --json
+jobpipe opportunities prepare CRAWL_ID RECORD_ID --json
+jobpipe opportunities prepare-batch --target CRAWL_ID:RECORD_ID --request-id batch-001 --json
+jobpipe opportunities packages --json
 ```
+
+`jobpipe opportunities list` is the operator-facing ranked queue; it exposes
+independent relevance/eligibility/fit/availability/destination/completeness/
+duplicate dimensions, filters/sorting, concise terminal columns and `--json`.
+`jobpipe intelligence opportunities` remains available for compatibility and
+accepts the same filter/sort options (JSON by default; `--no-json` prints the
+terminal view).
 
 MCP validation and inspection are read-only and use only a bundle basename
 within `.jobpipe/intelligence/inbox/`. Import and destination review require
 `--enable-local-writes`. Posting verification additionally requires
 `--enable-discovery-verification`. No tool submits an application or sends
-email. MCP `review_independent_opportunities` is a bounded read-only queue
-with source-host yield summaries and requires `--enable-applicant-profile-read`
-because it includes canonical fit and eligibility. Explicit `prepare` creates or reuses a canonical saved-job entry only
-after the command is invoked and also requires applicant-profile read over MCP.
-It can preserve an unresolved application route as unknown; it never marks the
-job applied or creates an application packet automatically. `jobpipe package`
-is the existing next local preparation step.
+email. MCP `review_independent_opportunities` and `list_opportunities` expose the
+bounded read-only opportunity queue with source-host yield summaries and require
+`--enable-applicant-profile-read` because they include canonical fit and
+eligibility. `get_independent_opportunity` inspects supporting evidence/history;
+`verify_independent_opportunities` runs bounded authorized batch checks;
+`prepare_independent_opportunity`/`prepare_independent_opportunities` create or
+reuse canonical saved jobs and deterministic draft/ready bundles; and
+`list_prepared_opportunities` reviews packages/blockers. All require their
+separate capability gates and applicant-profile read where applicable; none
+approves or submits. Unresolved application routes remain unknown and missing
+facts/questions remain explicit blockers.
 
 The acquisition and structured recipients remain independent. Run
 `jobpipe init` locally after backing up the intended workspace before using the
-new tables. MCP never creates or migrates a database. The v1 sidecar needs no
+new tables (v0.6.4 adds `opportunity_action_receipts`). MCP never creates or migrates a database. The v1 sidecar needs no
 change to the v1 acquisition or structured schemas.
 
 ## Durable campaign evidence

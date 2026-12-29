@@ -87,18 +87,68 @@ class IntelligenceInspectionRequest(AcquisitionRequest):
 
 
 class OpportunityReviewRequest(AcquisitionRequest):
-    """Bound a read-only independent employment opportunity review page.
+    """Bound and filter a read-only independent employment opportunity queue.
 
-    Pagination values count records; the request has no write or network fields.
+    Pagination values count records. New filter and sort fields default to the
+    v0.6.3 behavior (ranked all-record review); the request has no write or
+    network fields.
     """
     limit: int = Field(default=100, ge=1, le=500)
     offset: int = Field(default=0, ge=0)
+    sort_by: str = Field(default="rank", pattern="^(rank|relevance|fit|fit_score|eligibility|availability|source|employer|title|readiness|destination|destination_status|next_action|action|classification|record)$")
+    relevance: str | None = Field(default=None, pattern="^(relevant|related|irrelevant|unknown|all)$")
+    eligibility: str | None = Field(default=None, pattern="^(eligible|ineligible|unknown|conflicting|needs_review|all)$")
+    availability: str | None = Field(default=None, max_length=64)
+    source: str | None = Field(default=None, max_length=500)
+    readiness: str | None = Field(default=None, max_length=64)
+    destination_status: str | None = Field(default=None, max_length=64)
+    classification: str | None = Field(default=None, max_length=80)
+    min_fit: int | None = Field(default=None, ge=0, le=100)
+    max_fit: int | None = Field(default=None, ge=0, le=100)
+    include_irrelevant: bool = True
+    crawl_id: str | None = Field(default=None, min_length=32, max_length=32, pattern="^[0-9a-f]{32}$")
+    record_id: str | None = Field(default=None, min_length=64, max_length=64, pattern="^[0-9a-f]{64}$")
 
 
 class IntelligenceRecordRequest(AcquisitionRequest):
     """Identify one immutable record by 32- and 64-character producer IDs."""
     crawl_id: str = Field(min_length=32, max_length=32, pattern="^[0-9a-f]{32}$")
     record_id: str = Field(min_length=64, max_length=64, pattern="^[0-9a-f]{64}$")
+
+
+class OpportunityBatchVerifyRequest(AcquisitionRequest):
+    """Bounded verification batch with explicit network authorization and limits."""
+    limit: int = Field(default=10, ge=1, le=100)
+    offset: int = Field(default=0, ge=0)
+    request_id: str | None = Field(default=None, min_length=1, max_length=100, pattern="^[A-Za-z0-9._:-]+$")
+    dry_run: bool = False
+    authorize_public_checks: bool = False
+    authorize_network: bool | None = None
+    authorize: bool | None = None
+    max_requests: int = Field(default=10, ge=1, le=100)
+    concurrency: int = Field(default=2, ge=1, le=8)
+    runtime_seconds: int = Field(default=60, ge=1, le=300)
+    max_transfer_bytes: int = Field(default=5 * 1024 * 1024, ge=1024, le=50 * 1024 * 1024)
+    max_response_bytes: int = Field(default=1024 * 1024, ge=1024, le=4 * 1024 * 1024)
+    timeout_seconds: int = Field(default=8, ge=1, le=30)
+    targets: list[IntelligenceRecordRequest] | None = Field(default=None, max_length=100)
+    include_related: bool = True
+    refresh_fresh: bool = False
+
+
+class OpportunityBatchPrepareRequest(AcquisitionRequest):
+    """Explicit approved targets for bounded local preparation; never submission."""
+    targets: list[IntelligenceRecordRequest] = Field(min_length=1, max_length=20)
+    request_id: str | None = Field(default=None, min_length=1, max_length=100, pattern="^[A-Za-z0-9._:-]+$")
+    dry_run: bool = False
+    build_package: bool = True
+
+
+class PreparedOpportunityRequest(AcquisitionRequest):
+    """Bounded read of packages linked to imported opportunities."""
+    limit: int = Field(default=20, ge=1, le=100)
+    offset: int = Field(default=0, ge=0)
+    discovery_id: int | None = Field(default=None, ge=1)
 
 
 class DestinationReviewRequest(IntelligenceRecordRequest):

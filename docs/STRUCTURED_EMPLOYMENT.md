@@ -1,4 +1,4 @@
-# Structured employment integration (v0.6.2 contract; v0.6.3 recipient)
+# Structured employment integration (v0.6.2 contract; v0.6.4 recipient)
 
 Job-Pipe reads Neon Crawler `neon-structured-records` v1 bundles offline. It
 uses checked-in copies of the producer's envelope, employment and funding v1
@@ -99,5 +99,5 @@ The v0.4 producer campaign is retained locally under
 `.jobpipe/integration-evidence/neon-crawler-v0.4.0/`; its bundle checksums and
 producer report remain available for reproduction. No crawler database or
 recipient database is included. Existing initialized databases need a local
-`jobpipe init` after backup to install the additive v0.6.3 tables. MCP never
+`jobpipe init` after backup to install the additive v0.6.3/v0.6.4 tables. MCP never
 migrates automatically.

@@ -294,16 +294,22 @@ def _build_cover_note_md(job: dict[str, Any], fit_score: int, fact_report, tailo
 def _build_apply_md(job: dict[str, Any], job_id: int) -> str:
     company = job.get("company") or "Unknown company"
     title = job.get("title") or "Unknown title"
-    apply_url = job.get("apply_url") or job.get("source_url") or ""
+    apply_url = job.get("apply_url") or ""
+    posting_url = job.get("source_url") or ""
     lines = [
         f"# Apply Checklist: {company} - {title}",
         "",
         "- [ ] Review resume",
         "- [ ] Review cover note",
-        f"- [ ] Open apply URL: {apply_url}",
+    ]
+    if apply_url:
+        lines.append(f"- [ ] Open application destination: {apply_url}")
+    else:
+        lines.append(f"- [ ] Resolve application destination before applying (posting review URL: {posting_url or 'unknown'}; it is not a verified application route)")
+    lines.extend([
         "- [ ] Submit application",
         f"- [ ] Run `jobpipe status {job_id} applied`",
-    ]
+    ])
     return "\n".join(lines).rstrip() + "\n"
 
 

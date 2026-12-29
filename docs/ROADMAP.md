@@ -9,7 +9,8 @@
 | Neon Crawler | 0.4.0 | Offline append-only document intelligence sidecar, destination alternatives, temporal/geographic evidence, and diagnostics. |
 | Job-Pipe | 0.6.3 | Sidecar recipient, deterministic current projections, bounded independent posting checks, destination review, and opportunity review queues. |
 | Neon Crawler | 0.5.0 | Proposed improvements to state-level geography evidence, deadline completeness, destination semantics, and recipient acceptance fixtures. |
-| Job-Pipe | 0.6.4 | Proposed broader authoritative independent-source verification and reviewed application preparation. |
+| Job-Pipe | 0.6.4 | Independent opportunity dimensions, relevance/eligibility separation, bounded robots-aware batch verification, cross-channel duplicate evidence, grounded preparation, and orchestrator idempotency. |
+| Agent Orchestrator | future | External consumer of the stable CLI/MCP opportunity operations; no orchestrator implemented here. |
 
 The producer and recipient remain separate local systems. Job-Pipe consumes
 versioned exports offline and does not require Neon Crawler at runtime. The
@@ -17,17 +18,20 @@ acquisition, structured, and intelligence streams have independent cursors and
 receipts. Intelligence import requires both of its staged producer dependencies
 to resolve exactly.
 
-v0.6.3 does not add a crawler, scoring model, embedding service, or remote
-backend. Exact posting identities continue to reuse existing discovery entries;
-potential duplicates remain review evidence. A verified actionable opportunity
-requires fresh explicit open evidence, explicit West Virginia-compatible
-geography, and a human-reviewed supported application destination. The v0.4
-campaign does not meet that bar.
+v0.6.4 does not add a crawler, scoring model, embedding service, hosted
+backend, or remote approval/submission path. It does not alter the canonical
+fit formula or learned weights. Exact posting identities continue to reuse
+existing discovery entries; cross-channel normalized employer/title/location
+and requisition similarities remain review-only duplicate evidence. A verified
+actionable opportunity requires fresh explicit current-open evidence, hard
+eligibility established from verified applicant facts, compatible explicit
+geography, and a human-reviewed supported application destination. The v0.5.1
+campaign does not meet that bar; its verified acceptance report is in
+[VERIFICATION_V0.6.4.md](VERIFICATION_V0.6.4.md).
 
-Neon Crawler v0.5.0 should use v0.6.3 yield findings to improve geographic
-precision for US remote roles, deadline capture, and application-route quality.
-It should preserve append-only observation identities and provide public
-producer fixtures for each contract change. Job-Pipe v0.6.4 can then broaden
-provider-independent authoritative checks and let a human-reviewed independent
-discovery enter the existing preparation path without changing submission
-approval boundaries.
+Neon Crawler v0.5.1's authentic corpus produced 121 employment-schema records
+(116 valid individual), 95 unique discovery identities, and 104 occupationally
+relevant records. Follow-up producer work can improve explicit availability
+statements, destination quality, and verified geography/authorization evidence;
+Job-Pipe v0.6.4 can prepare reviewed opportunities within the existing
+submission-approval boundaries.

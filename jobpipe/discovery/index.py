@@ -17,6 +17,7 @@ from jobpipe.core.persistence.schema import DISCOVERY_SCHEMA
 from jobpipe.core.errors import ServiceError
 from jobpipe.core.utils import dump_json, now_iso
 from jobpipe.discovery.availability import STATUS_SQL
+from jobpipe.discovery import dedup as _dedup
 
 
 
@@ -609,6 +610,39 @@ def _possible_duplicates(conn: sqlite3.Connection, discovery_id: int, facts: dic
                 matched += 1
                 if matched == 20:
                     break
+    if matched >= 20:
+        return
+    # 3. Additional cross-channel review hints: normalized employer suffixes,
+    #    canonical URL/requisition identifiers, and location compatibility.
+    #    These never merge records and never replace the established evidence.
+    new_profile = _dedup.opportunity_profile(facts)
+    company_key = _dedup.normalize_company(facts.get("company"))
+    first_token = company_key.split(" ", 1)[0] if company_key else ""
+    if not first_token and not new_profile.get("requisition_ids"):
+        return
+    candidates = conn.execute(
+        f"""SELECT discovery_id,title,company,payload FROM {table}
+            WHERE discovery_id != ? AND
+              (lower(company) LIKE ? OR lower(json_extract(payload,'$.company')) LIKE ?)
+            ORDER BY discovery_id LIMIT 80""",
+        (discovery_id, f"%{first_token}%", f"%{first_token}%"),
+    ).fetchall()
+    for candidate in candidates:
+        try:
+            payload = json.loads(candidate["payload"])
+        except (TypeError, ValueError):
+            continue
+        candidate_profile = _dedup.opportunity_profile(payload)
+        result = _dedup.match_opportunity_profiles(new_profile, candidate_profile)
+        if result["strength"] not in {"strong", "potential"}:
+            continue
+        evidence = _dedup.review_evidence(new_profile, candidate_profile)
+        a, b = sorted((discovery_id, int(candidate["discovery_id"])))
+        conn.execute("""INSERT OR IGNORE INTO discovery_duplicates(left_id,right_id,evidence,private)
+            VALUES(?,?,?,?)""", (a, b, evidence, int(private)))
+        matched += 1
+        if matched == 20:
+            break
 
 
 def _earliest_timestamp(values: list[str]) -> str:

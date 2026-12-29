@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from functools import lru_cache
+
 import re
 import math
 from typing import Any
@@ -518,6 +520,7 @@ def _requires_deep_distributed_systems(text: str) -> bool:
     return any(_has_phrase(text, phrase) for phrase in ("distributed systems", "distributed system", "high scale", "large scale", "infrastructure", "infra", "platform", "service mesh", "sharding", "replication"))
 
 
+@lru_cache(maxsize=16384)
 def _normalize_location(value: str) -> str:
     cleaned = "".join(char.lower() if char.isalnum() else " " for char in value)
     return " ".join(cleaned.split())
@@ -655,6 +658,7 @@ def _has_programming_signals(text: str) -> bool:
     return any(_has_phrase(text, phrase) for phrase in ("python", "automation", "scripting", "cli", "pipeline", "pipelines", "sql", "api", "testing", "terraform", "bash", "git"))
 
 
+@lru_cache(maxsize=32768)
 def _has_phrase(text: str, phrase: str) -> bool:
     """Check literal presence before the more expensive boundary match."""
     phrase = phrase.lower()

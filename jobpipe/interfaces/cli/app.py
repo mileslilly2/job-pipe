@@ -58,6 +58,9 @@ from jobpipe.interfaces.cli.external_acquisition import app as external_acquisit
 app.add_typer(external_acquisition_app, name="external-acquisition")
 from jobpipe.interfaces.cli.intelligence import app as intelligence_app
 app.add_typer(intelligence_app, name="intelligence")
+from jobpipe.interfaces.cli.opportunities import app as opportunities_app
+app.add_typer(opportunities_app, name="opportunities")
+app.add_typer(opportunities_app, name="opportunity")
 
 @app.command("classification-audit")
 def classification_audit(sample: Path = typer.Option(Path("diagnostics/false_negative_review.md"), "--sample"), gold: Path = typer.Option(Path("tests/fixtures/classification_gold.yaml"), "--gold"), output: Path = typer.Option(Path("diagnostics/classification_audit.json"), "--output")) -> None:

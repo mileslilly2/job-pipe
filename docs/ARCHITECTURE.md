@@ -47,7 +47,7 @@ flowchart LR
     user["Local user"]
     cli["CLI (Typer)<br/>jobpipe ..."]
     web["Local FastAPI dashboard<br/>127.0.0.1:8765"]
-    mcp["MCP stdio server<br/>fixed 69-tool registry"]
+    mcp["MCP stdio server<br/>fixed 74-tool registry"]
     services["Shared Python services<br/>search, scoring, eligibility,<br/>readiness, preparation, tracker"]
     sqlite[("jobpipe.db<br/>SQLite + FTS5")]
     config["Workspace YAML/Markdown<br/>data/, profile.md"]
@@ -142,7 +142,7 @@ points to watch if those responsibilities change. Initialization applies SQLite
 schema changes and discovery backfill in one transaction. The v0.6.0 schema
 adds per-source index measurements and updates discovery indexes and FTS triggers.
 The v0.6.1 additive schema adds external acquisition staging and independent
-export stream checkpoints without changing discovery or application IDs. The v0.6.2 additive schema adds separate structured attempt, record, receipt and cursor tables. The v0.6.3 additive schema adds independent intelligence cursors and receipts, immutable observations, destination reviews, and independent verification attempts. A sidecar observation joins by immutable structured record ID and must also match the acquisition attempt's crawl, document, URL, time, hash, and retention facts. Current intelligence is a query-time projection ordered by observation timestamp and identity; historical rows are never overwritten.
+export stream checkpoints without changing discovery or application IDs. The v0.6.2 additive schema adds separate structured attempt, record, receipt and cursor tables. The v0.6.3 additive schema adds independent intelligence cursors and receipts, immutable observations, destination reviews, and independent verification attempts. The v0.6.4 additive schema adds idempotency receipts (`opportunity_action_receipts`) for bounded opportunity verification/preparation; it also defines independent relevance, hard-eligibility, competitive-fit, availability, destination-readiness, evidence-completeness, and duplicate dimensions without a merged score. A sidecar observation joins by immutable structured record ID and must also match the acquisition attempt's crawl, document, URL, time, hash, and retention facts. Current intelligence is a query-time projection ordered by observation timestamp and identity; historical rows are never overwritten.
 
 ### Transitional import map
 
@@ -528,9 +528,9 @@ Packaging rules:
 
 The MCP server uses the official Python MCP SDK over local stdio:
 
-- **Fixed registry:** 69 named tools — 32 core tools, 8 persistent
+- **Fixed registry:** 74 named tools — 32 core tools, 8 persistent
   shortlist-first workflow operations, 9 supervised Greenhouse execution
-  operations, 7 external acquisition operations, 6 structured employment operations, and 7 intelligence operations. Tool descriptions, input JSON Schemas, output JSON Schemas, and
+  operations, 7 external acquisition operations, 6 structured employment operations, and 12 intelligence/opportunity operations. Default visibility is 64 tools; execution tools are hidden until their flags are enabled. Tool descriptions, input JSON Schemas, output JSON Schemas, and
   annotations are advertised through `tools/list`.
 - **Strict validation:** Pydantic models reject unknown fields and coercive
   values (for example a string or boolean for `job_id`). Every response uses the
@@ -576,6 +576,37 @@ tools are hidden unless their required flags are enabled, and disabled calls
 fail closed. Submission additionally requires a valid local CLI approval grant
 and both execution and submission capabilities. See
 [AGENT_INTERFACE.md](AGENT_INTERFACE.md).
+
+### Opportunity queue and verification operations
+
+The opportunity tools provide an independent review projection over imported
+Neon Crawler employment observations:
+`review_independent_opportunities`, `list_opportunities`,
+`get_independent_opportunity`, `verify_independent_opportunity`,
+`verify_independent_opportunities`, `review_application_destination`,
+`prepare_independent_opportunity`, `prepare_independent_opportunities`, and
+`list_prepared_opportunities` (alongside the existing validation/import/
+inspection intelligence tools). `jobpipe opportunities list` renders the same
+projection for terminal use. Dimensions are independent: relevance (title+
+description against configured target occupations, including related titles),
+hard eligibility only from explicit employer restrictions versus verified
+applicant facts, canonical competitive fit reused unchanged, availability with
+explicit/accessible/expired/closed/inaccessible/conflicting/unknown states,
+application destination readiness, evidence completeness, and review-only
+duplicate status. No overall composite score is calculated. Missing evidence
+remains unknown; missing eligibility never promotes an irrelevant posting;
+worldwide remote is not conclusive eligibility; preferred qualifications and
+experience/seniority gaps are competitive, not automatic rejection.
+
+Bounded verification respects robots.txt, same-origin redirects, public-address
+pinning, TLS validation, one-second same-host pacing, and configurable request/
+concurrency/runtime/transfer/response limits. Live batch calls require explicit
+request authorization in addition to discovery-verification capability; dry
+runs make no requests. Batch receipts and preparation receipts are idempotent
+by request ID and protected by a workspace action lock plus SQLite transactions.
+Preparation reuses the existing saved-job and five-file bundle builder, refuses
+irrelevant/hard-ineligible/expired/invalid records, and retains unresolved
+routes/eligibility/questions as draft blockers without submission.
 
 ### Persistent workflow operations
 
@@ -736,7 +767,8 @@ workflow tables, inbox account state, FTS5 projections, and active applicant
 profile state/revision metadata. Schema changes are additive migrations applied
 by local `jobpipe init`; MCP never migrates or creates databases.
 
-Job-Pipe 0.6.1 adds `external_acquisition_imports`,
+Job-Pipe 0.6.4 adds `opportunity_action_receipts` for request-id-bound
+idempotent bounded opportunity actions. Job-Pipe 0.6.1 adds `external_acquisition_imports`,
 `external_acquisition_cursors`, `external_acquisition_sources`,
 `external_acquisition_documents`, `external_acquisition_links`, and
 `external_acquisition_content`. Their keys use producer identities scoped to a
@@ -834,4 +866,10 @@ is implemented by this refactor.
 - [IDENTITY_RESOLUTION.md](IDENTITY_RESOLUTION.md) — exact source identity and
   conservative duplicate inspection.
 - [ACTIONABLE_OPPORTUNITIES.md](ACTIONABLE_OPPORTUNITIES.md) — actionable and
-  unresolved review classifications.
+  unresolved review classifications and v0.6.4 independent dimensions.
+- [VERIFICATION_V0.6.4.md](VERIFICATION_V0.6.4.md) — authentic v0.5.1 corpus
+  acceptance funnel, performance, migration, and limitations.
+- [MIGRATION_V0.6.4.md](MIGRATION_V0.6.4.md) — additive action-receipt schema
+  migration.
+- [v0.6.4 implementation report](v0.6.4-implementation-report.md) — changed
+  files, funnel, operational instructions, and integration readiness.

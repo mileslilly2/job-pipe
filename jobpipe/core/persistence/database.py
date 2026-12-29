@@ -4,7 +4,7 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 
-from jobpipe.core.persistence.schema import APPLICATION_EXECUTION_SCHEMA, EXTERNAL_ACQUISITION_SCHEMA, INTELLIGENCE_SCHEMA, SCHEMA, STRUCTURED_EMPLOYMENT_SCHEMA, WORKFLOW_SCHEMA
+from jobpipe.core.persistence.schema import APPLICATION_EXECUTION_SCHEMA, EXTERNAL_ACQUISITION_SCHEMA, INTELLIGENCE_SCHEMA, OPPORTUNITY_ACTION_SCHEMA, SCHEMA, STRUCTURED_EMPLOYMENT_SCHEMA, WORKFLOW_SCHEMA
 from jobpipe.core.utils import db_path, ensure_dir
 
 def connect(path: Path | None = None, *, mode: str = "rwc") -> sqlite3.Connection:
@@ -38,7 +38,7 @@ def initialize_schema(conn: sqlite3.Connection) -> None:
     column migrations still run in their established order.
     """
     # 1. Install all tables under the existing immediate migration transaction.
-    conn.executescript("BEGIN IMMEDIATE;\n" + SCHEMA + APPLICATION_EXECUTION_SCHEMA + WORKFLOW_SCHEMA + EXTERNAL_ACQUISITION_SCHEMA + STRUCTURED_EMPLOYMENT_SCHEMA + INTELLIGENCE_SCHEMA)
+    conn.executescript("BEGIN IMMEDIATE;\n" + SCHEMA + APPLICATION_EXECUTION_SCHEMA + WORKFLOW_SCHEMA + EXTERNAL_ACQUISITION_SCHEMA + STRUCTURED_EMPLOYMENT_SCHEMA + INTELLIGENCE_SCHEMA + OPPORTUNITY_ACTION_SCHEMA)
     # 2. Backfill old columns before indexes rely on their values.
     _migrate_jobs(conn)
     _migrate_job_analysis(conn)

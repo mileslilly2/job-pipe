@@ -1,53 +1,90 @@
 # Independent opportunity verification
 
 Job-Pipe's existing authoritative Greenhouse and Lever verification remains
-unchanged. v0.6.3 adds a narrowly scoped read-only check for one imported
-employment posting URL. It makes one GET request with an 8-second timeout, at
-most three redirects, one MiB response read, TLS certificate validation, and
-same-origin redirect enforcement. DNS results must all be globally routable;
-the socket connects to a validated IP while retaining the source hostname for
-the HTTP Host header and TLS certificate check.
+unchanged. The imported employment posting adapter performs bounded, read-only
+GET checks with explicit safety and authorization boundaries.
 
-The opportunity projection consumes fresh existing ATS verification attempts
-and independent checks together. Conflicting fresh open and closed outcomes
-remain `conflicting_evidence`; no adapter silently overwrites the other.
-An independent check is fresh for one day. An existing ATS attempt is fresh
-through its persisted `stale_after` time.
-There are no retries, cookies, credentials, form posts, account creation, or
-messages. Repeated requests to the same origin are paced by at least one
-second.
+## Single check
 
-The checker reads a bounded response transiently and stores only response
-status, redirect URLs, byte count, categorical status evidence, and timestamps.
-It does not retain the response body, including when `Cache-Control: no-store`
-is present. It classifies explicit page language as open or closed only when
-the text says applications are currently accepted or explicitly closed.
-Success status, application form reachability, and a future deadline remain
-`accessible_unknown` without an explicit status statement. HTTP 404/410 is
-`removed_or_unavailable`; access limits, DNS errors, cross-origin redirects,
-timeouts, size limits, and other uncertain responses are `verification_blocked`.
-Failure never implies a filled position.
+`jobpipe opportunities verify CRAWL_ID RECORD_ID` (also
+`jobpipe intelligence verify`) performs:
 
-The result records request time, optional verification time, mechanism, source
-URL, status, evidence, reason, HTTP status, bytes read, and a one-day freshness
-window. Attempts are append-only. Verification does not certify an application
-destination, applicant eligibility, or ability to submit. The posting check
-targets the individual review URL; candidate routes are inspected and reviewed
-separately. A successful GET of a route is not wired to a human route decision.
+- a bounded same-origin robots.txt policy check (64 KiB ceiling) before the
+  posting request; disallow/forbidden/unavailable fails closed as blocked and
+  the posting URL is not requested;
+- at most one GET after robots with configurable timeout (default 8 s; max 30
+  s), at most three same-origin redirects, and a configurable response ceiling
+  (default 1 MiB; max 4 MiB);
+- DNS results must all be globally routable; the socket is pinned to a
+  validated IP while preserving source hostname for Host/TLS certificate
+  validation;
+- no retries, cookies, credentials, form posts, account creation, email, or
+  submission; repeated posting requests to one origin are paced by at least
+  one second.
+
+The response is inspected transiently and reduced to bounded categorical
+evidence. It never stores response bodies (including `Cache-Control: no-store`).
+Explicit employer/status language distinguishes `confirmed_open`,
+`confirmed_closed`, `expired`, and `conflicting_evidence`; generic navigation
+text ("Apply now", "Learn more & apply", "Open positions") is not open evidence.
+HTTP 404/410 is `removed_or_unavailable`, never proof of a filled position.
+Access restrictions (401/403/429), DNS/TLS/timeout/cross-origin redirect/size
+limits, robots blocks are `verification_blocked` (projected as `inaccessible`).
+Accessible pages without explicit status, and pages with only a future deadline,
+remain `accessible_unknown` / projected `accessible_unverified`. A past explicit
+deadline or explicit expiry language classifies `expired`.
+
+Evidence also extracts bounded page signals for investigation: deadlines,
+geographic restrictions, remote-arrangement labels, work-authorization labels,
+application form/link/email/ATS-referral presence, whether an observed
+destination appears on the page, and employer/title match flags. These signals
+do not certify eligibility, current openness, or a valid route by themselves.
+
+## Bounded batch
+
+`jobpipe opportunities verify-batch` / `jobpipe intelligence verify-batch` /
+MCP `verify_independent_opportunities` support:
+
+- selection of ranked promising opportunities or explicit
+  `CRAWL_ID:RECORD_ID`/targets;
+- `limit` (1–100), `max_requests` (1–100), `concurrency` (1–8), `runtime_seconds`
+  (1–300), `max_transfer_bytes` (1 KiB–50 MiB), `max_response_bytes` (1 KiB–4
+  MiB), `timeout_seconds` (1–30), pagination, `include_related`,
+  `refresh_fresh`, and `request_id`;
+- `dry_run` preview with no network or state change;
+- live requests require explicit authorization
+  (`authorize_public_checks=true`/CLI `--authorize-network`) in addition to
+  MCP `--enable-discovery-verification`; missing authorization fails closed;
+- same-origin pacing, aggregate transfer/runtime ceilings, per-target outcomes
+  (`verification_skipped` with reason when limits hit), and SQLite `BEGIN
+  IMMEDIATE` writes with busy-timeout retry for concurrent workers;
+- idempotency receipts: identical `request_id` + arguments return
+  `idempotent_replay: true` without new attempts; conflicting reuse fails.
+
+Attempts are append-only with request/verification times, mechanism, source URL,
+status, evidence, reason, HTTP status, bytes read, and one-day freshness. Fresh
+independent attempts, including `accessible_unknown` and blocked outcomes, are
+surfaced in the opportunity projection with `verification_fresh: true`; they do
+not set `availability_verified` or confirm current openness. Verification never
+certifies an application destination, applicant eligibility, or submission
+ability. Destination reviews remain explicit human CLI actions
+and email routes never populate `application_url`.
+
+## Commands
 
 ```fish
-jobpipe intelligence verify CRAWL_ID RECORD_ID
-jobpipe intelligence verification-history CRAWL_ID RECORD_ID --limit 20
+jobpipe opportunities verify CRAWL_ID RECORD_ID --json
+jobpipe opportunities verify-batch --dry-run --limit 10 --json
+jobpipe opportunities verify-batch --authorize-network --limit 10 --max-requests 10 --concurrency 2 --runtime-seconds 60 --max-transfer-bytes 5242880 --json
+jobpipe opportunities inspect CRAWL_ID RECORD_ID --json
 ```
 
-MCP `verify_independent_opportunity` requires
-`--enable-discovery-verification`. Routine tests replace network calls with
-deterministic fixtures. The bounded live experiment in the verification report
-uses the separately authorized campaign budget of at most 100 requests, 25
-domains, concurrency 2, 25 MiB, and 15 minutes. This single-record adapter is
-sequential, so actual concurrency is one.
+MCP `verify_independent_opportunity` retains single-check behavior requiring
+`--enable-discovery-verification`; `verify_independent_opportunities` requires
+that capability plus request authorization for live calls. Routine tests use
+deterministic fixtures, not live sites.
 
-Limitations: explicit open/closed language is a conservative text signal, not
-an authoritative ATS record. Some sites block automated requests, use scripts,
-or omit a textual status. The adapter does not bypass those controls and cannot
-prove a human can complete a hiring process.
+Limitations: conservative explicit-language detection cannot prove a hiring
+process; some sites block automation or render JavaScript-only pages. The
+adapter never bypasses access controls and does not guarantee every site can be
+checked.

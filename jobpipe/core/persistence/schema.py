@@ -186,3 +186,14 @@ CREATE TABLE IF NOT EXISTS intelligence_destination_reviews (
 CREATE INDEX IF NOT EXISTS idx_intelligence_destination_review_latest
  ON intelligence_destination_reviews(crawl_id,record_id,observation_id,candidate_index,id DESC);
 """
+# v0.6.4 orchestrator idempotency receipts for bounded opportunity actions.
+OPPORTUNITY_ACTION_SCHEMA = """
+CREATE TABLE IF NOT EXISTS opportunity_action_receipts (
+    operation TEXT NOT NULL,
+    request_id TEXT NOT NULL,
+    request_hash TEXT NOT NULL,
+    result_json TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY(operation, request_id)
+);
+"""

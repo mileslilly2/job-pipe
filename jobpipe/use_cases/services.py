@@ -43,7 +43,7 @@ def validate_database() -> None:
     try:
         with closing(sqlite3.connect(":memory:")) as expected, closing(db.connect(mode="ro")) as actual:
             # 1. Build the required schema in memory; never repair the selected workspace.
-            expected.executescript(db.SCHEMA + db.EXTERNAL_ACQUISITION_SCHEMA + db.STRUCTURED_EMPLOYMENT_SCHEMA + db.INTELLIGENCE_SCHEMA)
+            expected.executescript(db.SCHEMA + db.EXTERNAL_ACQUISITION_SCHEMA + db.STRUCTURED_EMPLOYMENT_SCHEMA + db.INTELLIGENCE_SCHEMA + db.OPPORTUNITY_ACTION_SCHEMA)
             tables = [row[0] for row in expected.execute("SELECT name FROM sqlite_master WHERE type='table' AND name != 'sqlite_sequence'")]
             # 2. Compare required columns read-only and fail with the explicit init path.
             for table in tables:
